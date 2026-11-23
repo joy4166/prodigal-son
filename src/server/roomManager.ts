@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { ALL_DIRECTIONS } from '../shared/controls';
 import { CUTSCENES, getNextTransitionAfterCutscene } from '../shared/cutscenes';
 import { STAGES } from '../shared/maps/stages';
 import {
@@ -170,6 +171,9 @@ export class RoomManager {
   }
 
   handleInput(code: string, playerId: string, dir: Direction, pressed: boolean): void {
+    if (!(ALL_DIRECTIONS as readonly string[]).includes(dir) || typeof pressed !== 'boolean') {
+      return;
+    }
     const room = this.rooms.get(code.trim().toUpperCase());
     if (!room) return;
     if (!room.inputs[playerId]) {
@@ -250,6 +254,7 @@ export class RoomManager {
     if (next.type === 'stage') {
       const ids = room.players.map((p) => p.id);
       enterStage(room.sim, next.stageId, ids, nowMs);
+      for (const id of ids) room.inputs[id] = {};
       this.syncDelegation(room, nowMs);
     } else {
       room.sim.phase = 'completed';
@@ -291,9 +296,15 @@ export class RoomManager {
 
       this.syncDelegation(room, nowMs);
       const prevPhase = room.sim.phase;
+      const prevWorld = room.sim.world;
       const events = stepSimulation(room.sim, room.inputs, dtMs);
       room.effectiveAssignments = { ...room.sim.effectiveAssignments };
 
+      if ((prevPhase === 'playing' && room.sim.phase !== 'playing') || prevWorld !== room.sim.world) {
+        for (const p of room.players) {
+          room.inputs[p.id] = {};
+        }
+      }
       if (prevPhase !== 'cutscene' && room.sim.phase === 'cutscene') {
         room.cutEnteredAtMs = nowMs;
       }

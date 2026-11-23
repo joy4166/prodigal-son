@@ -8,6 +8,10 @@ export function sanitizeNicknameForDom(raw: string): string {
   return raw.trim().slice(0, 12);
 }
 
+export function shouldResetRoomOnError(code: string): boolean {
+  return code === 'ROOM_NOT_FOUND' || code === 'NOT_IN_ROOM';
+}
+
 export class PointerController {
   private readonly onInput: (dir: Direction, pressed: boolean) => void;
   private readonly activePointers = new Map<number, Direction>();

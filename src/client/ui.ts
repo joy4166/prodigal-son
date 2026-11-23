@@ -169,7 +169,7 @@ export class GameUI {
       this.startBtn,
     );
 
-    this.lobbyScreen.append(banner, this.errorBanner, this.lobbyJoinPane, this.lobbyRoomPane);
+    this.lobbyScreen.append(banner, this.lobbyJoinPane, this.lobbyRoomPane);
 
     // 2. Cutscene Screen
     this.cutsceneScreen = this.el('section', 'screen hidden');
@@ -279,7 +279,8 @@ export class GameUI {
     compBox.append(compTitle, compMsg, this.completeStatsEl, this.completeTeamEl, replayBtn);
     this.completeScreen.appendChild(compBox);
 
-    this.root.append(this.lobbyScreen, this.cutsceneScreen, this.gameScreen, this.completeScreen);
+    this.errorBanner.style.margin = '8px 12px 0 12px';
+    this.root.append(this.errorBanner, this.lobbyScreen, this.cutsceneScreen, this.gameScreen, this.completeScreen);
   }
 
   getDirectionButtons(): Record<Direction, HTMLElement> {

@@ -6,7 +6,7 @@ import type {
   ServerMessage,
 } from '../shared/types';
 import { SoundEngine } from './audio';
-import { PointerController } from './controller';
+import { PointerController, shouldResetRoomOnError } from './controller';
 import { GameRenderer } from './renderer';
 import { GameUI } from './ui';
 
@@ -34,10 +34,15 @@ if (appRoot) {
   let serverInfo: { primaryUrl: string; qrSvg: string } | null = null;
   let lastFetchedRoom = '';
 
-  const send = (msg: ClientMessage): void => {
+  const send = (msg: ClientMessage): boolean => {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(msg));
+      return true;
     }
+    if (msg.type !== 'INPUT_CHANGE') {
+      ui.showError('서버에 연결 중입니다. 잠시 후 다시 눌러 주세요.');
+    }
+    return false;
   };
 
   const ui = new GameUI(
@@ -135,6 +140,14 @@ if (appRoot) {
       }
 
       if (msg.type === 'ERROR') {
+        if (shouldResetRoomOnError(msg.code)) {
+          if (latestSnapshot?.code) {
+            sessionStorage.removeItem(`${SESSION_KEY_PREFIX}${latestSnapshot.code}`);
+          }
+          latestSnapshot = null;
+          myPlayerId = null;
+          controller.handleGlobalRelease();
+        }
         ui.showError(msg.message);
         return;
       }
@@ -146,6 +159,9 @@ if (appRoot) {
         latestSnapshot = msg.snapshot;
         void refreshServerInfo(msg.snapshot.code);
       } else if (msg.type === 'STATE') {
+        if (msg.snapshot.phase !== 'playing') {
+          controller.handleGlobalRelease();
+        }
         latestSnapshot = msg.snapshot;
         renderer.pushEvents(msg.events);
         for (const event of msg.events) {

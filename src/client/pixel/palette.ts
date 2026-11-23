@@ -3,7 +3,9 @@ export const PALETTE: Record<string, string> = {
   W: '#F8FAFC', // bright white highlight
   L: '#CBD5E1', // light slate
   H: '#64748B', // mid gray
+  h: '#475569', // mid-dark slate
   E: '#334155', // dark slate shadow
+  e: '#1E293B', // deeper slate shadow
   S: '#F6C7A3', // skin base
   s: '#D99B72', // skin shadow
   Y: '#FACC15', // bright gold / neon yellow

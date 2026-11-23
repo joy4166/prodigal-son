@@ -111,7 +111,12 @@ export class GameRenderer {
 
     if (snapshot.phase === 'bankrupting') {
       this.blackoutActive = true;
-    } else if (snapshot.world !== 1) {
+    } else if (
+      snapshot.phase === 'playing' ||
+      snapshot.phase === 'key_intro' ||
+      snapshot.phase === 'lobby' ||
+      snapshot.world !== 1
+    ) {
       this.blackoutActive = false;
     }
 

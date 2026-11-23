@@ -1,0 +1,388 @@
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100dvh;
+  background: #0b0f19;
+  color: #f8fafc;
+  font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', monospace, sans-serif;
+  overflow: hidden;
+}
+
+#app {
+  width: 100%;
+  max-width: 460px;
+  height: 100dvh;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  background: #111827;
+  border-left: 2px solid #1e293b;
+  border-right: 2px solid #1e293b;
+}
+
+canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  display: block;
+}
+
+.pixel-box {
+  background: #1e293b;
+  border: 3px solid #f8fafc;
+  box-shadow: 0 4px 0 #020617;
+  border-radius: 4px;
+}
+
+.screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.title-banner {
+  text-align: center;
+  padding: 12px;
+}
+
+.title-banner h1 {
+  margin: 0 0 4px 0;
+  font-size: 20px;
+  color: #facc15;
+}
+
+.title-banner p {
+  margin: 0;
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+input.pixel-input {
+  width: 100%;
+  padding: 10px 12px;
+  font-size: 16px;
+  font-weight: 700;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 2px solid #475569;
+  border-radius: 4px;
+}
+
+.btn {
+  padding: 11px 14px;
+  font-size: 15px;
+  font-weight: 800;
+  border: 2px solid #f8fafc;
+  border-radius: 4px;
+  cursor: pointer;
+  color: #0f172a;
+  background: #facc15;
+  box-shadow: 0 3px 0 #854d0e;
+}
+
+.btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #854d0e;
+}
+
+.btn.secondary {
+  background: #38bdf8;
+  box-shadow: 0 3px 0 #0369a1;
+}
+
+.btn.ghost {
+  background: #334155;
+  color: #f8fafc;
+  box-shadow: 0 3px 0 #0f172a;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.error-banner {
+  background: #7f1d1d;
+  border: 2px solid #f87171;
+  color: #fef2f2;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 4px;
+}
+
+.room-code-big {
+  font-size: 30px;
+  font-weight: 900;
+  letter-spacing: 6px;
+  color: #38bdf8;
+  text-align: center;
+}
+
+.qr-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 6px;
+  background: #ffffff;
+  border-radius: 6px;
+  width: 152px;
+  height: 152px;
+  margin: 0 auto;
+}
+
+.qr-wrap img {
+  width: 140px;
+  height: 140px;
+}
+
+.player-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.player-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 10px;
+  background: #0f172a;
+  border: 2px solid #334155;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* Top HUD */
+.hud-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #0f172a;
+  border: 2px solid #475569;
+  border-radius: 4px;
+}
+
+.hud-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.stage-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.gold-readout {
+  font-family: Consolas, monospace;
+  font-size: 16px;
+  font-weight: 900;
+  color: #facc15;
+}
+
+.gold-readout.gold-flash {
+  color: #f87171;
+  transform: scale(1.08);
+}
+
+.hunger-wrap {
+  position: relative;
+  height: 14px;
+  background: #1e293b;
+  border: 2px solid #64748b;
+  flex: 1;
+}
+
+.hunger-fill {
+  height: 100%;
+  background: #f59e0b;
+  transition: width 80ms linear;
+}
+
+.hunger-cap-marker {
+  position: absolute;
+  left: 65%;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: #ef4444;
+}
+
+/* Viewport */
+.viewport-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-height: 46dvh;
+  margin: 0 auto;
+  background: #020617;
+  border: 3px solid #cbd5e1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.viewport-frame canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.key-intro-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.85);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  padding: 16px;
+}
+
+.key-intro-dirs {
+  font-size: 32px;
+  font-weight: 900;
+  color: #facc15;
+}
+
+/* Mobile D-Pad Area */
+.pad-section {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  touch-action: none;
+  user-select: none;
+}
+
+.dpad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(2, 62px);
+  gap: 8px;
+  max-width: 300px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.dir-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid #334155;
+  border-radius: 6px;
+  background: #1e293b;
+  color: #64748b;
+  font-size: 20px;
+  font-weight: 900;
+  touch-action: none;
+  user-select: none;
+  padding: 4px;
+}
+
+.dir-btn.mine {
+  border-color: #f8fafc;
+  background: #2563eb;
+  color: #ffffff;
+  box-shadow: 0 4px 0 #1e3a8a;
+}
+
+.dir-btn.mine.pressed {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 #1e3a8a;
+  background: #38bdf8;
+  color: #0f172a;
+}
+
+.dir-btn.blink-warn {
+  animation: blink-warn 0.35s infinite alternate;
+}
+
+@keyframes blink-warn {
+  from { border-color: #facc15; }
+  to { border-color: #ef4444; background: #7f1d1d; color: #fef2f2; }
+}
+
+.dir-owner {
+  font-size: 11px;
+  font-weight: 700;
+  margin-top: 2px;
+  max-width: 82px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dir-up { grid-column: 2; grid-row: 1; }
+.dir-left { grid-column: 1; grid-row: 2; }
+.dir-down { grid-column: 2; grid-row: 2; }
+.dir-right { grid-column: 3; grid-row: 2; }
+
+/* Cutscene Screen */
+.cutscene-canvas-box {
+  border: 3px solid #f8fafc;
+  background: #020617;
+  width: 100%;
+  aspect-ratio: 320 / 220;
+}
+
+.cutscene-canvas-box canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.dialogue-box {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px;
+  gap: 10px;
+}
+
+.speaker-tag {
+  display: inline-block;
+  align-self: flex-start;
+  background: #facc15;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 900;
+  padding: 3px 8px;
+  border-radius: 2px;
+}
+
+.dialogue-text {
+  font-size: 15px;
+  line-height: 1.6;
+  color: #f8fafc;
+  margin: 0;
+  min-height: 76px;
+}

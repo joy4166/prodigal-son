@@ -8,12 +8,7 @@ import type { ObstacleKind } from '../src/shared/types';
 
 describe('Pixel Art Atlas & Retro Audio', () => {
   it('defines valid uniform pixel matrices for every obstacle kind and character state', () => {
-    const kinds: ObstacleKind[] = [
-      'cup', 'dancer', 'luxury', 'feast', 'fake_friend',
-      'bill', 'pig', 'debtor', 'rock', 'shame_shadow',
-    ];
-    for (const kind of kinds) {
-      const mat = SPRITES.obstacles[kind].default;
+    const validateMatrix = (mat: readonly string[]) => {
       expect(mat.length).toBeGreaterThanOrEqual(8);
       for (const row of mat) {
         expect(row.length).toBe(mat[0].length);
@@ -21,10 +16,28 @@ describe('Pixel Art Atlas & Retro Audio', () => {
           expect(ch === '.' || ch in PALETTE).toBe(true);
         }
       }
+    };
+
+    const kinds: ObstacleKind[] = [
+      'cup', 'dancer', 'luxury', 'feast', 'fake_friend',
+      'bill', 'pig', 'debtor', 'rock', 'shame_shadow',
+    ];
+    for (const kind of kinds) {
+      validateMatrix(SPRITES.obstacles[kind].default);
+      if (SPRITES.obstacles[kind].alt) {
+        validateMatrix(SPRITES.obstacles[kind].alt!);
+      }
+    }
+    validateMatrix(SPRITES.playerWalk);
+    validateMatrix(SPRITES.playerJitter);
+    validateMatrix(SPRITES.playerFall);
+    validateMatrix(SPRITES.fatherRun);
+    validateMatrix(SPRITES.carobPod);
+    for (const fxMat of Object.values(SPRITES.fx)) {
+      validateMatrix(fxMat);
     }
     expect(SPRITES.obstacles.fake_friend.alt).toBeDefined();
     expect(SPRITES.obstacles.dancer.alt).toBeDefined();
-    expect(SPRITES.playerJitter.length).toBeGreaterThanOrEqual(8);
   });
 
   it('covers all 15 cutscene panels across all 5 cutscenes', () => {

@@ -12,8 +12,10 @@ import {
   MAP_SIZE_PX,
   ROTATION_INTERVAL_MS,
   ROTATION_WARN_MS,
+  SAND_COLLAPSE_MS,
   STAGE2_MAX_HUNGER,
   STAGE2_START_HUNGER,
+  TILE_SIZE_PX,
   type CutsceneId,
   type Direction,
   type GamePhase,
@@ -31,6 +33,7 @@ const PLAYER_SPEED = 96; // px/sec
 const HUNGER_DRAIN_PER_SEC = 3.8;
 const CAROB_HEAL_AMOUNT = 14;
 const BANKRUPT_DURATION_MS = 3200;
+const FATHER_RESCUE_DURATION_MS = 2800;
 
 export interface SimulationState {
   phase: GamePhase;
@@ -50,6 +53,10 @@ export interface SimulationState {
   obstacles: RuntimeObstacle[];
   sandTileTimers: Record<string, number>;
   collapsedTiles: string[];
+  windActive: boolean;
+  windVx: number;
+  windVy: number;
+  windClockMs: number;
   fatherX: number | null;
   fatherY: number | null;
   sequenceTimerMs: number;
@@ -70,6 +77,7 @@ export interface SimulationState {
   disconnectedIds: string[];
   patrolMeta: Record<string, ObstacleBlueprint>;
   monologueCursor: number;
+  rng: () => number;
 }
 
 function rectsOverlap(a: Rect, b: Rect): boolean {
@@ -107,8 +115,12 @@ function cloneObstacles(blueprints: ObstacleBlueprint[]): {
   return { obstacles, patrolMeta };
 }
 
-export function createSimulation(playerIds: string[], nowMs = 0): SimulationState {
-  const initialAssign = assignDirectionsForWorld(playerIds);
+export function createSimulation(
+  playerIds: string[],
+  nowMs = 0,
+  rng: () => number = Math.random,
+): SimulationState {
+  const initialAssign = assignDirectionsForWorld(playerIds, undefined, rng);
   const firstStage = STAGES['1-1'];
   const { obstacles, patrolMeta } = cloneObstacles(firstStage.obstacles);
 
@@ -130,6 +142,10 @@ export function createSimulation(playerIds: string[], nowMs = 0): SimulationStat
     obstacles,
     sandTileTimers: {},
     collapsedTiles: [],
+    windActive: false,
+    windVx: 0,
+    windVy: 0,
+    windClockMs: 0,
     fatherX: null,
     fatherY: null,
     sequenceTimerMs: 0,
@@ -150,6 +166,7 @@ export function createSimulation(playerIds: string[], nowMs = 0): SimulationStat
     disconnectedIds: [],
     patrolMeta,
     monologueCursor: 0,
+    rng,
   };
 }
 
@@ -179,9 +196,13 @@ export function enterStage(
   sim.isJittering = false;
   sim.conflictAxes = [];
   sim.collectedPodIds = [];
-  sim.gateOpen = stage.carobPods.length === 0;
+  sim.gateOpen = stage.id !== '2-1' && stage.id !== '2-2';
   sim.sandTileTimers = {};
   sim.collapsedTiles = [];
+  sim.windActive = false;
+  sim.windVx = stage.windPattern?.vx ?? 0;
+  sim.windVy = stage.windPattern?.vy ?? 0;
+  sim.windClockMs = 0;
   sim.fatherX = null;
   sim.fatherY = null;
   sim.sequenceTimerMs = 0;
@@ -198,7 +219,7 @@ export function enterStage(
   sim.patrolMeta = cloned.patrolMeta;
 
   if (worldChanged) {
-    const next = assignDirectionsForWorld(playerIds, sim.assignments);
+    const next = assignDirectionsForWorld(playerIds, sim.assignments, sim.rng);
     sim.assignments = next.assignments;
     sim.fixedByPlayer = next.fixedByPlayer;
     sim.bonusDirection = next.bonusDirection;
@@ -289,6 +310,12 @@ function resetToSpawn(
   sim.conflictAxes = [];
   if (stage.world === 2) {
     sim.hunger = STAGE2_START_HUNGER;
+    sim.collectedPodIds = [];
+    sim.gateOpen = stage.id !== '2-1' && stage.id !== '2-2';
+  }
+  if (stage.world === 3) {
+    sim.sandTileTimers = {};
+    sim.collapsedTiles = [];
   }
   events.push({ type: 'spawn_reset', reason });
 }
@@ -337,6 +364,30 @@ export function stepSimulation(
     return events;
   }
 
+  if (sim.phase === 'father_rescue') {
+    sim.sequenceTimerMs -= dtMs;
+    if (sim.fatherX !== null && sim.fatherY !== null) {
+      const dx = sim.playerX - sim.fatherX;
+      const dy = sim.playerY - sim.fatherY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 4) {
+        const step = Math.min(dist, 140 * (dtMs / 1000));
+        sim.fatherX += (dx / dist) * step;
+        sim.fatherY += (dy / dist) * step;
+      }
+      sim.obstacles = sim.obstacles.filter(
+        (obs) => Math.hypot(obs.x - sim.fatherX!, obs.y - sim.fatherY!) > 28,
+      );
+    }
+    if (sim.sequenceTimerMs <= 0) {
+      sim.obstacles = [];
+      sim.phase = 'cutscene';
+      sim.cutsceneId = 'epilogue';
+      sim.cutIndex = 0;
+    }
+    return events;
+  }
+
   if (sim.phase !== 'playing') {
     return events;
   }
@@ -348,7 +399,7 @@ export function stepSimulation(
     sim.rotationRemainingMs -= dtMs;
     sim.rotationWarn = sim.rotationRemainingMs <= ROTATION_WARN_MS;
     if (sim.rotationRemainingMs <= 0) {
-      const rotated = rotateBonusDirection(sim.playerIds, sim.assignments, sim.bonusDirection);
+      const rotated = rotateBonusDirection(sim.playerIds, sim.assignments, sim.bonusDirection, sim.rng);
       sim.assignments = rotated.assignments;
       sim.rotationRemainingMs = ROTATION_INTERVAL_MS;
       sim.rotationWarn = false;
@@ -423,6 +474,79 @@ export function stepSimulation(
     for (const obs of sim.obstacles) {
       if (rectsOverlap(pRect, obstacleRect(obs))) {
         emitMonologue(sim, stage.monologues.chase, events);
+        resetToSpawn(sim, stage, 'obstacle', events);
+        return events;
+      }
+    }
+  }
+
+  if (stage.world === 3) {
+    if (stage.windPattern) {
+      sim.windClockMs += dtMs;
+      const inCycle = sim.windClockMs % stage.windPattern.cycleMs;
+      sim.windActive = inCycle < stage.windPattern.activeMs;
+      sim.windVx = stage.windPattern.vx;
+      sim.windVy = stage.windPattern.vy;
+      if (sim.windActive) {
+        moveWithWalls(sim, stage, stage.windPattern.vx * dtSec, stage.windPattern.vy * dtSec);
+      }
+    } else {
+      sim.windActive = false;
+    }
+
+    const col = Math.floor(sim.playerX / TILE_SIZE_PX);
+    const row = Math.floor(sim.playerY / TILE_SIZE_PX);
+    const currentKey = `${col},${row}`;
+
+    if (sim.collapsedTiles.includes(currentKey)) {
+      resetToSpawn(sim, stage, 'sand_fall', events);
+      return events;
+    }
+
+    const isSandTile = stage.sandTiles.some((t) => t.col === col && t.row === row);
+    if (isSandTile && sim.sandTileTimers[currentKey] === undefined) {
+      sim.sandTileTimers[currentKey] = 0;
+    }
+
+    for (const key of Object.keys(sim.sandTileTimers)) {
+      if (key === currentKey) continue;
+      sim.sandTileTimers[key] += dtMs;
+      if (sim.sandTileTimers[key] >= SAND_COLLAPSE_MS) {
+        delete sim.sandTileTimers[key];
+        if (!sim.collapsedTiles.includes(key)) {
+          sim.collapsedTiles.push(key);
+        }
+      }
+    }
+
+    const updatedRect = playerRect(sim.playerX, sim.playerY);
+    for (const obs of sim.obstacles) {
+      if (rectsOverlap(updatedRect, obstacleRect(obs))) {
+        resetToSpawn(sim, stage, 'obstacle', events);
+        return events;
+      }
+    }
+  }
+
+  if (stage.world === 4) {
+    if (stage.fatherRescueTriggerProgress !== null && stage.exitRect) {
+      const targetY = stage.exitRect.y + stage.exitRect.h / 2;
+      const denom = stage.spawn.y - targetY;
+      const progress = denom > 0 ? (stage.spawn.y - sim.playerY) / denom : 0;
+      if (progress >= stage.fatherRescueTriggerProgress) {
+        sim.phase = 'father_rescue';
+        sim.fatherX = stage.exitRect.x + stage.exitRect.w / 2;
+        sim.fatherY = targetY;
+        sim.sequenceTimerMs = FATHER_RESCUE_DURATION_MS;
+        sim.isJittering = false;
+        sim.conflictAxes = [];
+        events.push({ type: 'father_rescue_started' });
+        return events;
+      }
+    }
+
+    for (const obs of sim.obstacles) {
+      if (rectsOverlap(pRect, obstacleRect(obs))) {
         resetToSpawn(sim, stage, 'obstacle', events);
         return events;
       }

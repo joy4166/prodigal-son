@@ -1,15 +1,12 @@
 // public/js/main.mjs
-// Main client controller for 「돌아온 탕자: 함께 집으로」
-// Coordinates Lobby, NDS Dual-Screen Shell, Canvas rendering, Cooperative Prompts,
-// Reflection Card, and QA observability hook (window.__GAME_STATE__).
+// Main client orchestrator for 「돌아온 탕자: 함께 집으로」 (Phase 4 Full Gameplay & Cutscenes)
+// Integrates Lobby, NDS Dual-Screen Shell, WorldRenderer, ComicPlayer, ChiptuneAudio,
+// viewport-clamped Korean speech bubbles, UI pixel assets, and window.__GAME_STATE__.
 
 import {
   ARCADE_STAGES,
-  DIRS,
   DIR_META,
-  GAME_HEIGHT,
-  GAME_WIDTH,
-  MAP_PIXEL_HEIGHT,
+  FX_EVENTS,
   PROMPT_IDS,
   STAGE_CONFIG,
   STAGE_META,
@@ -17,9 +14,12 @@ import {
   getAssignedDirections,
 } from '/shared/constants.mjs';
 import { S2C_TYPES, normalizeRoomCode, sanitizeNickname } from '/shared/protocol.mjs';
+import { ChiptuneAudio } from '/js/audio.mjs';
+import { ComicPlayer } from '/js/comic-player.mjs';
 import { TouchControls } from '/js/controls.mjs';
 import { GameNet } from '/js/net.mjs';
 import { renderQrSvg } from '/js/qr-mini.mjs';
+import { WorldRenderer } from '/js/renderer.mjs';
 
 const SPEAKER_LABELS_KO = Object.freeze({
   NARRATOR: '해설',
@@ -33,62 +33,6 @@ const SPEAKER_LABELS_KO = Object.freeze({
   SYSTEM: '알림',
 });
 
-// Exact Korean comic captions & prompt labels from docs/NARRATIVE_SCRIPT.md v1.1
-const COMIC_DATA = Object.freeze({
-  PROLOGUE: [
-    {
-      file: '/assets/comics/prologue_1.png',
-      speaker: 'NARRATOR',
-      caption:
-        '아버지의 집엔 부족한 것이 없었지만,\n둘째의 눈은 늘 담장 너머를 향했습니다.\n"저곳엔 훨씬 더 빛나는 자유가 있을 거야…"',
-    },
-    {
-      file: '/assets/comics/prologue_2.png',
-      speaker: 'PRODIGAL',
-      caption:
-        '어느 날, 둘째는 살아계신 아버지 앞에서\n차마 해선 안 될 말을 꺼내고 말았습니다.\n"아버지, 내게 돌아올 분깃을 지금 주세요."',
-    },
-    {
-      file: '/assets/comics/prologue_3.png',
-      speaker: 'NARRATOR',
-      caption:
-        '아버지는 꾸짖지도, 억지로 잡지도 않으셨습니다.\n그저 떨리는 손으로 자신의 살림을 쪼개어\n아들의 두 손에 묵직한 유산을 쥐여 주셨습니다.',
-    },
-    {
-      file: '/assets/comics/prologue_4.png',
-      speaker: 'NARRATOR',
-      caption:
-        '아들은 아버지를 등지고 대문 밖으로 떠났습니다.\n문턱에서 끝까지 뒷모습을 바라보시는 그 눈빛이\n훗날 맨발로 달려올 사랑인 줄은 모른 채로요.',
-    },
-  ],
-  EPILOGUE: [
-    {
-      file: '/assets/comics/epilogue_1.png',
-      speaker: 'ELDER_BROTHER',
-      caption:
-        "밭에서 돌아온 맏아들은 문밖에서 분노했습니다.\n\"유혹에 빠져 살림을 삼킨 '아버지의 저 아들'을\n위해 어찌 살진 송아지를 잡아 주십니까!\"",
-    },
-    {
-      file: '/assets/comics/epilogue_2.png',
-      speaker: 'FATHER',
-      caption:
-        '아버지는 형을 달래려 다시 문밖으로 나오셨습니다.\n"얘야, 내 것이 다 네 것이로되 이 네 동생은\n죽었다가 살아났으니 함께 기뻐함이 마땅하단다."',
-    },
-    {
-      file: '/assets/comics/epilogue_3.png',
-      speaker: 'NARRATOR',
-      caption:
-        '성경은 아버지의 간절한 초대 앞에서 멈춰 섭니다.\n잔칫집 등불이 비치는 맏아들의 두 눈동자는\n아버지의 기쁨을 거절한 채 차갑게 굳어 있었습니다.',
-    },
-    {
-      file: '/assets/comics/epilogue_4.png',
-      speaker: 'NARRATOR',
-      caption:
-        '집을 떠났던 동생은 아버지의 품으로 들어왔는데,\n집 안에 있던 형의 마음은 홀로 광야로 걸어갑니다.\n오늘 이 밤, 당신의 마음은 어디에 서 있습니까?',
-    },
-  ],
-});
-
 const PROMPT_UI_META = Object.freeze({
   [PROMPT_IDS.PROLOGUE_CUT_0]: { button: '다음 장면 (1/4)', hint: '조원 모두가 확인하면 다음 장면으로 넘어갑니다.' },
   [PROMPT_IDS.PROLOGUE_CUT_1]: { button: '다음 장면 (2/4)', hint: '조원 모두가 확인하면 다음 장면으로 넘어갑니다.' },
@@ -100,7 +44,7 @@ const PROMPT_UI_META = Object.freeze({
   },
   [PROMPT_IDS.STAGE3_REPENT]: {
     button: '하늘과 아버지께로 돌아가기',
-    hint: '모래폭풍 속에서 마음을 모아 회개의 고백을 드립니다.',
+    hint: '모래폭풍이 멎은 언덕에서 함께 회개의 고백을 드립니다.',
   },
   [PROMPT_IDS.EPILOGUE_CUT_0]: { button: '다음 장면 (1/4)', hint: '조원들과 함께 에필로그를 읽어 보세요.' },
   [PROMPT_IDS.EPILOGUE_CUT_1]: { button: '다음 장면 (2/4)', hint: '조원들과 함께 에필로그를 읽어 보세요.' },
@@ -112,14 +56,13 @@ const PROMPT_UI_META = Object.freeze({
   },
 });
 
-const SVG_ICONS = Object.freeze({
-  coin: '<svg viewBox="0 0 16 16" width="14" height="14" shape-rendering="crispEdges"><rect x="4" y="2" width="8" height="12" fill="#F7C844"/><rect x="2" y="4" width="12" height="8" fill="#F7C844"/><rect x="6" y="4" width="4" height="8" fill="#FFF099"/></svg>',
-  carob: '<svg viewBox="0 0 16 16" width="14" height="14" shape-rendering="crispEdges"><rect x="3" y="9" width="8" height="4" fill="#6E472B"/><rect x="7" y="6" width="6" height="4" fill="#78A346"/><rect x="9" y="4" width="4" height="3" fill="#B8D474"/></svg>',
-  wind: '<svg viewBox="0 0 16 16" width="14" height="14" shape-rendering="crispEdges"><rect x="2" y="5" width="10" height="2" fill="#A8E0E8"/><rect x="4" y="9" width="10" height="2" fill="#FFF099"/></svg>',
-  ring: '<svg viewBox="0 0 16 16" width="14" height="14" shape-rendering="crispEdges"><rect x="5" y="2" width="6" height="3" fill="#D14949"/><rect x="4" y="5" width="8" height="8" fill="#F7C844"/><rect x="6" y="7" width="4" height="4" fill="#1E1619"/></svg>',
+const UI_ICONS = Object.freeze({
+  coin: '/assets/ui/icon_coin.png',
+  carob: '/assets/ui/icon_carob.png',
+  wind: '/assets/ui/icon_wind_arrow.png',
+  ring: '/assets/ui/icon_grace_ring.png',
 });
 
-// State container mirrored to window.__GAME_STATE__
 const state = {
   playerId: null,
   roomCode: null,
@@ -133,7 +76,17 @@ const state = {
   assignedDirs: [],
   effectiveDirs: [],
   activeDirs: { UP: false, DOWN: false, LEFT: false, RIGHT: false },
-  prodigal: { x: 160, y: 912, vx: 0, vy: 0, facing: 'up', anim: 'idle', spriteKey: 'prodigal_rich', invuln: false, stunned: false },
+  prodigal: {
+    x: 160,
+    y: 912,
+    vx: 0,
+    vy: 0,
+    facing: 'up',
+    anim: 'idle',
+    spriteKey: 'prodigal_rich',
+    invuln: false,
+    stunned: false,
+  },
   stats: {},
   entities: [],
   shockwave: null,
@@ -143,29 +96,15 @@ const state = {
   requiredCount: 1,
   lastTick: 0,
   connectedCount: 0,
+  lastEventKey: null,
+  narrativeHoldUntilMs: 0,
+  activeBubble: null, // { speaker, text, worldX, worldY, expiresAtMs }
   autoStartSoloPending: false,
   pendingDebugStage: undefined,
   pendingWindSeed: undefined,
   narrativeClearTimer: null,
 };
 
-const imageCache = new Map();
-function getCachedImage(src) {
-  if (!src) return null;
-  if (imageCache.has(src)) return imageCache.get(src);
-  const entry = { img: new Image(), status: 'loading' };
-  entry.img.onload = () => {
-    entry.status = 'ready';
-  };
-  entry.img.onerror = () => {
-    entry.status = 'error';
-  };
-  entry.img.src = src;
-  imageCache.set(src, entry);
-  return entry;
-}
-
-// DOM Elements
 const el = {
   app: document.getElementById('app'),
   toast: document.getElementById('toast-banner'),
@@ -192,13 +131,19 @@ const el = {
   screenGame: document.getElementById('screen-game'),
   hudRoomBadge: document.getElementById('hud-room-badge'),
   hudStageTitle: document.getElementById('hud-stage-title'),
+  btnMuteToggle: document.getElementById('btn-mute-toggle'),
   btnGameLeave: document.getElementById('btn-game-leave'),
+  hudPrimaryStat: document.getElementById('hud-primary-stat'),
   hudStatIcon: document.getElementById('hud-stat-icon'),
   hudStatLabel: document.getElementById('hud-stat-label'),
   hudMeterWrap: document.getElementById('hud-meter-wrap'),
   hudMeterFill: document.getElementById('hud-meter-fill'),
   hudSecondaryStat: document.getElementById('hud-secondary-stat'),
+  canvasBezel: document.getElementById('canvas-bezel'),
   canvas: document.getElementById('game-canvas'),
+  worldBubble: document.getElementById('world-speech-bubble'),
+  bubbleSpeaker: document.getElementById('bubble-speaker'),
+  bubbleText: document.getElementById('bubble-text'),
   roleIntroOverlay: document.getElementById('role-intro-overlay'),
   roleIntroStage: document.getElementById('role-intro-stage'),
   roleIntroArrows: document.getElementById('role-intro-arrows'),
@@ -220,15 +165,16 @@ const el = {
   btnReplaySolo: document.getElementById('btn-replay-solo'),
 };
 
-const ctx2d = el.canvas.getContext('2d');
-ctx2d.imageSmoothingEnabled = false;
-
 const net = new GameNet();
+const audio = new ChiptuneAudio();
+const comicPlayer = new ComicPlayer();
+const worldRenderer = new WorldRenderer(el.canvas);
+worldRenderer.preloadAssets().then(() => syncDebugState());
+
 const controls = new TouchControls({
   padContainer: el.touchPadContainer,
   onInputChange: (dirs, seq) => {
     net.sendInputState(seq, dirs);
-    // Immediate responsive local compass feedback for own assigned keys
     for (const d of state.effectiveDirs) {
       state.activeDirs[d] = Boolean(dirs[d]);
     }
@@ -243,6 +189,43 @@ const controls = new TouchControls({
     return false;
   },
 });
+
+function refreshMuteButtonUi() {
+  el.btnMuteToggle.classList.toggle('is-muted', audio.muted);
+  el.btnMuteToggle.setAttribute('aria-pressed', audio.muted ? 'true' : 'false');
+  el.btnMuteToggle.textContent = audio.muted ? '무음' : '음향';
+}
+refreshMuteButtonUi();
+
+function syncBgmToState() {
+  if (state.roomState === 'LOBBY') {
+    audio.setBgmTheme('LOBBY');
+    return;
+  }
+  if (state.roomState === 'COMPLETE' || state.stage === 'EPILOGUE') {
+    audio.setBgmTheme('EPILOGUE');
+    return;
+  }
+  if (state.stage === 'PROLOGUE') {
+    audio.setBgmTheme('PROLOGUE');
+    return;
+  }
+  if (state.stage === 'STAGE_1') {
+    const isDark =
+      state.phase === 'BANKRUPTCY_CLIMAX' &&
+      (state.stats.wealth ?? 0) <= STAGE_CONFIG.STAGE_1.MAX_CLIMAX_DEBT;
+    audio.setBgmTheme(isDark ? 'STAGE_1_DARK' : 'STAGE_1');
+    return;
+  }
+  if (
+    state.stage === 'STAGE_4' &&
+    (state.phase === 'FATHER_RESCUE' || state.phase === 'RESTORATION_CUTSCENE')
+  ) {
+    audio.setBgmTheme('GRACE_HYMN');
+    return;
+  }
+  audio.setBgmTheme(state.stage);
+}
 
 let toastTimer = null;
 function showToast(message, { info = false, durationMs = 3000 } = {}) {
@@ -269,11 +252,15 @@ function syncDebugState() {
     activeDirs: { ...state.activeDirs },
     prodigal: { ...state.prodigal },
     stats: { ...state.stats },
+    entitiesCount: state.entities.length,
     activePromptId: state.activePromptId,
     confirmedSlots: [...state.confirmedSlots],
     requiredCount: state.requiredCount,
     lastTick: state.lastTick,
     connectedCount: state.connectedCount,
+    lastEventKey: state.lastEventKey,
+    audioMuted: audio.muted,
+    assetsReady: worldRenderer.assetsReady,
     players: state.players.map((p) => ({ ...p })),
   };
 }
@@ -288,7 +275,9 @@ function setScreen(mode) {
 
   if (mode !== 'game') {
     controls.setEnabled(false);
+    el.worldBubble.hidden = true;
   }
+  syncBgmToState();
 }
 
 function getNickname() {
@@ -305,6 +294,13 @@ function formatDirsKo(dirs) {
   if (!dirs || dirs.length === 0) return '대기';
   if (dirs.length === 4) return '4방향 전체';
   return dirs.map((d) => `${DIR_META[d].arrow} ${DIR_META[d].shortKo}`).join(' · ');
+}
+
+function syncRosterDerivedState() {
+  const me = state.players.find((p) => p.slotIndex === state.slotIndex);
+  state.assignedDirs = me?.assignedDirs ? [...me.assignedDirs] : [];
+  state.effectiveDirs = me?.effectiveDirs ? [...me.effectiveDirs] : [];
+  state.connectedCount = state.players.filter((p) => p.connected).length;
 }
 
 function renderWaitingLobby() {
@@ -334,11 +330,9 @@ function renderWaitingLobby() {
     left.appendChild(badge);
 
     const nameSpan = document.createElement('span');
-    if (p) {
-      nameSpan.textContent = `${p.nickname}${isMe ? ' (나)' : ''}${p.connected ? '' : ' [연결끊김]'}`;
-    } else {
-      nameSpan.textContent = '빈 자리 (초대 대기)';
-    }
+    nameSpan.textContent = p
+      ? `${p.nickname}${isMe ? ' (나)' : ''}${p.connected ? '' : ' [연결끊김]'}`
+      : '빈 자리 (초대 대기)';
     left.appendChild(nameSpan);
 
     if (p && s === state.hostSlot) {
@@ -383,13 +377,6 @@ function renderWaitingLobby() {
   }
 }
 
-function syncRosterDerivedState() {
-  const me = state.players.find((p) => p.slotIndex === state.slotIndex);
-  state.assignedDirs = me?.assignedDirs ? [...me.assignedDirs] : [];
-  state.effectiveDirs = me?.effectiveDirs ? [...me.effectiveDirs] : [];
-  state.connectedCount = state.players.filter((p) => p.connected).length;
-}
-
 function updateMyRoleAndControls() {
   syncRosterDerivedState();
 
@@ -414,38 +401,64 @@ function updateCompassLeds() {
   }
 }
 
-function updateTopHud() {
+let lastHudIconSrc = '';
+let lastHudIconDeg = 0;
+function setHudIcon(src, rotateDeg = 0) {
+  if (lastHudIconSrc !== src) {
+    lastHudIconSrc = src;
+    el.hudStatIcon.innerHTML = `<img src="${src}" width="16" height="16" alt="" />`;
+  }
+  if (lastHudIconDeg !== rotateDeg) {
+    lastHudIconDeg = rotateDeg;
+    const img = el.hudStatIcon.firstElementChild;
+    if (img) img.style.transform = rotateDeg ? `rotate(${rotateDeg}deg)` : '';
+  }
+}
+
+function updateTopHud(nowMs = performance.now()) {
   el.hudRoomBadge.textContent = `방 ${state.roomCode || '----'}`;
   const meta = STAGE_META[state.stage] || STAGE_META.PROLOGUE;
   el.hudStageTitle.textContent = meta.title;
 
   el.hudMeterFill.classList.remove('is-danger', 'is-olive');
   el.hudSecondaryStat.classList.remove('is-warn');
+  el.hudPrimaryStat.classList.remove('is-debt-flash');
+  el.hudMeterWrap.hidden = false;
 
   if (state.stage === 'PROLOGUE') {
-    el.hudStatIcon.innerHTML = SVG_ICONS.coin;
+    setHudIcon(UI_ICONS.coin, 0);
     const cut = (state.comicState?.cutIndex ?? 0) + 1;
-    el.hudStatLabel.textContent = `유산 ₩ ${(state.stats.wealth || 0).toLocaleString('ko-KR')}`;
+    const animDeposit = comicPlayer.getAnimatedDepositWealth(nowMs);
+    const displayWealth = animDeposit !== null ? animDeposit : (state.stats.wealth || 0);
+    el.hudStatLabel.textContent = `유산 ₩ ${displayWealth.toLocaleString('ko-KR')}`;
     el.hudMeterFill.style.width = `${cut * 25}%`;
     el.hudSecondaryStat.textContent = `컷 ${cut} / 4`;
     return;
   }
 
   if (state.stage === 'STAGE_1') {
-    const wealth = Math.max(0, state.stats.wealth ?? STAGE_CONFIG.INITIAL_WEALTH);
-    const pct = Math.round((wealth / STAGE_CONFIG.INITIAL_WEALTH) * 100);
-    el.hudStatIcon.innerHTML = SVG_ICONS.coin;
-    el.hudStatLabel.textContent = `₩ ${wealth.toLocaleString('ko-KR')}`;
-    el.hudMeterFill.style.width = `${pct}%`;
-    if (pct <= 35) el.hudMeterFill.classList.add('is-danger');
+    setHudIcon(UI_ICONS.coin, 0);
+    const animDeposit = comicPlayer.getAnimatedDepositWealth(nowMs);
+    const rawWealth = animDeposit !== null ? animDeposit : (state.stats.wealth ?? STAGE_CONFIG.INITIAL_WEALTH);
+
+    if (rawWealth >= 0) {
+      const pct = Math.max(0, Math.min(100, Math.round((rawWealth / STAGE_CONFIG.INITIAL_WEALTH) * 100)));
+      el.hudStatLabel.textContent = `₩ ${rawWealth.toLocaleString('ko-KR')}`;
+      el.hudMeterFill.style.width = `${pct}%`;
+      if (pct <= 35) el.hudMeterFill.classList.add('is-danger');
+    } else {
+      el.hudPrimaryStat.classList.add('is-debt-flash');
+      el.hudStatLabel.textContent = `부채 -₩ ${Math.abs(rawWealth).toLocaleString('ko-KR')}`;
+      el.hudMeterWrap.hidden = true;
+    }
     el.hudSecondaryStat.textContent = `유혹 ${state.stats.temptationHits || 0}회`;
     return;
   }
 
   if (state.stage === 'STAGE_2') {
+    setHudIcon(UI_ICONS.carob, 0);
     const hunger = Math.round(state.stats.hunger ?? 100);
     const speedPct = Math.round((state.stats.speedMul ?? 1) * 100);
-    el.hudStatIcon.innerHTML = SVG_ICONS.carob;
     el.hudStatLabel.textContent = `허기 ${hunger}%`;
     el.hudMeterFill.style.width = `${hunger}%`;
     el.hudMeterFill.classList.add(hunger <= 30 ? 'is-danger' : 'is-olive');
@@ -455,32 +468,45 @@ function updateTopHud() {
 
   if (state.stage === 'STAGE_3') {
     const windObj = WIND_VECTORS_8.find((w) => w.id === state.stats.windDir) || WIND_VECTORS_8[0];
-    el.hudStatIcon.innerHTML = SVG_ICONS.wind;
+    const deg = Math.round((Math.atan2(windObj.dx, -windObj.dy) * 180) / Math.PI);
+    setHudIcon(UI_ICONS.wind, deg);
     el.hudStatLabel.textContent = `풍향 ${windObj.label}`;
-    const progress = Math.max(0, Math.min(100, Math.round(((912 - state.prodigal.y) / (912 - 112)) * 100)));
+    const progress = Math.max(
+      0,
+      Math.min(100, Math.round(((912 - state.prodigal.y) / (912 - 112)) * 100))
+    );
     el.hudMeterFill.style.width = `${progress}%`;
 
     if (state.stats.windWarnDir) {
       const nextWind = WIND_VECTORS_8.find((w) => w.id === state.stats.windWarnDir);
-      el.hudSecondaryStat.textContent = `⚠ ${state.stats.windWarnSec}s 후 ${nextWind?.label || ''}`;
+      el.hudMeterWrap.hidden = true;
+      el.hudSecondaryStat.textContent = `[주의] ${state.stats.windWarnSec}s ${nextWind?.label || ''}`;
       el.hudSecondaryStat.classList.add('is-warn');
     } else {
-      el.hudSecondaryStat.textContent = `북진 ${progress}%`;
+      el.hudSecondaryStat.textContent = state.stats.inShelter ? '바위 그늘' : `북진 ${progress}%`;
     }
     return;
   }
 
   if (state.stage === 'STAGE_4') {
-    el.hudStatIcon.innerHTML = SVG_ICONS.ring;
-    const progress = Math.max(0, Math.min(100, Math.round(((912 - state.prodigal.y) / (912 - 96)) * 100)));
-    el.hudStatLabel.textContent = state.phase === 'RESTORATION_CUTSCENE' ? '아버지의 품 회복!' : '아버지 집까지';
+    setHudIcon(UI_ICONS.ring, 0);
+    const progress = Math.max(
+      0,
+      Math.min(100, Math.round(((912 - state.prodigal.y) / (912 - 96)) * 100))
+    );
+    el.hudStatLabel.textContent =
+      state.phase === 'RESTORATION_CUTSCENE'
+        ? '아버지의 품 회복!'
+        : state.phase === 'FATHER_RESCUE'
+          ? '달려오시는 아버지!'
+          : '아버지 집까지';
     el.hudMeterFill.style.width = `${progress}%`;
     el.hudSecondaryStat.textContent = `${progress}%`;
     return;
   }
 
   if (state.stage === 'EPILOGUE') {
-    el.hudStatIcon.innerHTML = SVG_ICONS.ring;
+    setHudIcon(UI_ICONS.ring, 0);
     const cut = (state.comicState?.cutIndex ?? 0) + 1;
     el.hudStatLabel.textContent = '맏아들의 시선';
     el.hudMeterFill.style.width = `${cut * 25}%`;
@@ -536,13 +562,33 @@ function renderSyncPromptDock() {
     : meta.button;
 }
 
-function setNarrativeText(speaker, text, durationMs = 0) {
+function setNarrativeAndBubble(speaker, text, durationMs = 0, worldAnchor = null) {
   clearTimeout(state.narrativeClearTimer);
   el.narrativeSpeaker.textContent = SPEAKER_LABELS_KO[speaker] || '안내';
   el.narrativeText.textContent = text;
+  state.narrativeHoldUntilMs = durationMs > 0 ? performance.now() + durationMs : 0;
+
+  // Show viewport-clamped in-world speech bubble ONLY for embodied world characters (exclude SYSTEM & NARRATOR)
+  if (ARCADE_STAGES.includes(state.stage) && speaker !== 'SYSTEM' && speaker !== 'NARRATOR') {
+    const ttl = durationMs > 0 ? durationMs : 3500;
+    state.activeBubble = {
+      speaker,
+      text,
+      worldX: worldAnchor?.x ?? null,
+      worldY: worldAnchor?.y ?? null,
+      expiresAtMs: durationMs === 0 ? Infinity : performance.now() + ttl,
+    };
+    el.worldBubble.dataset.speaker = speaker;
+    el.bubbleSpeaker.textContent = SPEAKER_LABELS_KO[speaker] || '대사';
+    el.bubbleText.textContent = text;
+  } else {
+    state.activeBubble = null;
+    el.worldBubble.hidden = true;
+  }
 
   if (durationMs > 0) {
     state.narrativeClearTimer = setTimeout(() => {
+      state.narrativeHoldUntilMs = 0;
       if (ARCADE_STAGES.includes(state.stage) && !state.activePromptId) {
         el.narrativeSpeaker.textContent = '목표';
         el.narrativeText.textContent = STAGE_META[state.stage]?.subtitle || '';
@@ -551,269 +597,112 @@ function setNarrativeText(speaker, text, durationMs = 0) {
   }
 }
 
+function updateWorldBubblePosition(nowMs) {
+  const b = state.activeBubble;
+  if (
+    !b ||
+    nowMs > b.expiresAtMs ||
+    !ARCADE_STAGES.includes(state.stage) ||
+    state.phase === 'ROLE_INTRO'
+  ) {
+    el.worldBubble.hidden = true;
+    return;
+  }
+
+  let wx = b.worldX;
+  let wy = b.worldY;
+  if (b.speaker === 'PRODIGAL' || wx === null || wy === null) {
+    const p = worldRenderer.getSmoothProdigalPos(state.prodigal);
+    wx = p.x;
+    wy = p.y;
+  } else if (b.speaker === 'FATHER') {
+    const f = state.entities.find((e) => e.type === 'father');
+    if (f) {
+      wx = f.x;
+      wy = f.y;
+    }
+  }
+
+  el.worldBubble.hidden = false;
+  const bezelW = el.canvasBezel.clientWidth;
+  const bezelH = el.canvasBezel.clientHeight;
+  if (bezelW <= 0 || bezelH <= 0) return;
+
+  const bW = el.worldBubble.offsetWidth;
+  const bH = el.worldBubble.offsetHeight;
+
+  let left;
+  let top;
+
+  // Place bubble BELOW prodigal during PLAYING and all northern climax scenes so Golden Throne,
+  // velvet barrier, 10-shadow ring, barefoot Father, and Courtyard Gate stay 100% unobstructed above!
+  const placeBelowProdigal =
+    (b.speaker === 'PRODIGAL' && state.phase === 'PLAYING') ||
+    state.phase === 'BANKRUPTCY_CLIMAX' ||
+    state.phase === 'ENCIRCLEMENT_STUN' ||
+    state.phase === 'FATHER_RESCUE' ||
+    state.phase === 'RESTORATION_CUTSCENE';
+
+  if (placeBelowProdigal) {
+    const prodPos = worldRenderer.getSmoothProdigalPos(state.prodigal);
+    const below = worldRenderer.projectToNormalizedScreen(prodPos.x, prodPos.y + 8);
+    left = Math.round(below.nx * bezelW - bW / 2);
+    top = Math.round(below.ny * bezelH + 6);
+    if (top + bH > bezelH - 6) {
+      const above = worldRenderer.projectToNormalizedScreen(wx, wy - 34);
+      top = Math.round(above.ny * bezelH - bH - 6);
+    }
+  } else {
+    const above = worldRenderer.projectToNormalizedScreen(wx, wy - 34);
+    left = Math.round(above.nx * bezelW - bW / 2);
+    top = Math.round(above.ny * bezelH - bH - 6);
+    if (top < 6) {
+      const below = worldRenderer.projectToNormalizedScreen(wx, wy + 6);
+      top = Math.round(below.ny * bezelH + 4);
+    }
+  }
+
+  left = Math.max(6, Math.min(bezelW - bW - 6, left));
+  top = Math.max(6, Math.min(bezelH - bH - 6, top));
+
+  el.worldBubble.style.left = `${left}px`;
+  el.worldBubble.style.top = `${top}px`;
+}
+
 function triggerSyncConfirm() {
   if (!state.activePromptId) return;
+  audio.playSfx('confirm_ready');
   net.sendSyncConfirm(state.activePromptId);
 }
 
-// ============================================================================
-// NDS Pixel Canvas Renderer (Placeholder + Real Asset Auto-Upgrade)
-// ============================================================================
-
-function drawPixelScene() {
-  ctx2d.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-
-  if (state.stage === 'PROLOGUE' || state.stage === 'EPILOGUE') {
-    drawComicPanelOnCanvas();
-    return;
-  }
-
-  if (!ARCADE_STAGES.includes(state.stage)) return;
-
-  const camY = Math.max(
-    0,
-    Math.min(MAP_PIXEL_HEIGHT - GAME_HEIGHT, Math.round(state.prodigal.y - GAME_HEIGHT * 0.62))
-  );
-
-  // Stage palette ground & road (ART_BIBLE.md §2.2)
-  const themes = {
-    STAGE_1: { ground: '#CFC7BE', road: '#962934', trim: '#F7C844', wall: '#5C1926' },
-    STAGE_2: { ground: '#6E472B', road: '#A6723F', trim: '#4E393B', wall: '#332429' },
-    STAGE_3: { ground: '#F2D28B', road: '#D9A85B', trim: '#A6723F', wall: '#6E472B' },
-    STAGE_4: { ground: '#223854', road: '#695E63', trim: '#CFC7BE', wall: '#120D14' },
-  };
-  const pal = themes[state.stage] || themes.STAGE_1;
-
-  ctx2d.fillStyle = pal.ground;
-  ctx2d.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-
-  // Side walls (16px tiles)
-  ctx2d.fillStyle = pal.wall;
-  ctx2d.fillRect(0, 0, 20, GAME_HEIGHT);
-  ctx2d.fillRect(GAME_WIDTH - 20, 0, 20, GAME_HEIGHT);
-
-  // Central path + scrolling tile seams
-  ctx2d.fillStyle = pal.road;
-  ctx2d.fillRect(96, 0, 128, GAME_HEIGHT);
-  ctx2d.fillStyle = pal.trim;
-  ctx2d.fillRect(94, 0, 2, GAME_HEIGHT);
-  ctx2d.fillRect(224, 0, 2, GAME_HEIGHT);
-
-  const offsetTile = -(camY % 32);
-  ctx2d.fillStyle = 'rgba(30, 22, 25, 0.16)';
-  for (let y = offsetTile; y < GAME_HEIGHT; y += 32) {
-    ctx2d.fillRect(20, y, GAME_WIDTH - 40, 1);
-  }
-
-  // North Goal Gate highlight
-  const goalScreenY = 96 - camY;
-  if (goalScreenY > -40 && goalScreenY < GAME_HEIGHT) {
-    ctx2d.fillStyle = state.stage === 'STAGE_4' ? '#FFF099' : '#F7C844';
-    ctx2d.fillRect(112, goalScreenY - 12, 96, 10);
-  }
-
-  // Entities
-  for (const ent of state.entities) {
-    const sx = Math.round(ent.x);
-    const sy = Math.round(ent.y - camY);
-    if (sy < -48 || sy > GAME_HEIGHT + 48) continue;
-    drawFallbackEntity(ent, sx, sy);
-  }
-
-  // Prodigal character (feet-anchored at x, y)
-  const px = Math.round(state.prodigal.x);
-  const py = Math.round(state.prodigal.y - camY);
-  drawFallbackProdigal(px, py);
-
-  // Stage 4 Father's Grace Shockwave
-  if (state.shockwave) {
-    ctx2d.save();
-    ctx2d.strokeStyle = '#FFF099';
-    ctx2d.lineWidth = 4;
-    ctx2d.beginPath();
-    ctx2d.arc(state.shockwave.x, state.shockwave.y - camY, state.shockwave.r, 0, Math.PI * 2);
-    ctx2d.stroke();
-    ctx2d.restore();
-  }
-
-  // Stage 3 Sandstorm dust streaks
-  if (state.stage === 'STAGE_3' && state.phase === 'PLAYING') {
-    const t = performance.now() * 0.08;
-    ctx2d.fillStyle = 'rgba(255, 246, 227, 0.35)';
-    for (let i = 0; i < 18; i += 1) {
-      const dx = Math.round((i * 53 + t * 3) % GAME_WIDTH);
-      const dy = Math.round((i * 29 + t) % GAME_HEIGHT);
-      ctx2d.fillRect(dx, dy, 6, 2);
+function renderFrame(nowMs) {
+  if (!el.screenGame.hidden) {
+    if (state.stage === 'PROLOGUE' || state.stage === 'EPILOGUE') {
+      el.worldBubble.hidden = true;
+      const ctx = el.canvas.getContext('2d');
+      comicPlayer.render(
+        ctx,
+        {
+          sequence: state.stage,
+          cutIndex: state.comicState?.cutIndex ?? 0,
+          promptId: state.activePromptId || '',
+        },
+        nowMs
+      );
+      if (comicPlayer.depositActive) {
+        updateTopHud(nowMs);
+      }
+    } else if (ARCADE_STAGES.includes(state.stage)) {
+      const ctx = el.canvas.getContext('2d');
+      worldRenderer.render(state, nowMs);
+      if (comicPlayer.depositActive) {
+        comicPlayer.renderDepositOverlay(ctx, nowMs);
+        updateTopHud(nowMs);
+      }
+      updateWorldBubblePosition(nowMs);
     }
   }
-}
-
-function drawFallbackEntity(ent, sx, sy) {
-  // Ground shadow
-  if (ent.type !== 'accuser_shadow') {
-    ctx2d.fillStyle = 'rgba(30, 22, 25, 0.35)';
-    ctx2d.fillRect(sx - 7, sy - 2, 14, 4);
-  }
-
-  switch (ent.type) {
-    case 'throne':
-      ctx2d.fillStyle = '#D48E24';
-      ctx2d.fillRect(sx - 18, sy - 34, 36, 32);
-      ctx2d.fillStyle = '#F7C844';
-      ctx2d.fillRect(sx - 14, sy - 30, 28, 24);
-      ctx2d.fillStyle = '#D14949';
-      ctx2d.fillRect(sx - 10, sy - 18, 20, 12);
-      break;
-    case 'luxury_chest':
-      ctx2d.fillStyle = ent.state === 'opened' ? '#695E63' : '#962934';
-      ctx2d.fillRect(sx - 9, sy - 14, 18, 14);
-      ctx2d.fillStyle = '#F7C844';
-      ctx2d.fillRect(sx - 9, sy - 9, 18, 3);
-      break;
-    case 'carob_pod':
-      ctx2d.fillStyle = '#78A346';
-      ctx2d.fillRect(sx - 6, sy - 10, 12, 8);
-      ctx2d.fillStyle = '#B8D474';
-      ctx2d.fillRect(sx - 3, sy - 8, 5, 3);
-      break;
-    case 'pig':
-      ctx2d.fillStyle = '#DFA882';
-      ctx2d.fillRect(sx - 9, sy - 12, 18, 11);
-      ctx2d.fillStyle = '#6E472B';
-      ctx2d.fillRect(sx - 4, sy - 9, 6, 5);
-      break;
-    case 'mirage_house':
-      ctx2d.fillStyle = '#5BA3C2';
-      ctx2d.fillRect(sx - 18, sy - 28, 36, 26);
-      ctx2d.fillStyle = '#FFF099';
-      ctx2d.fillRect(sx - 5, sy - 14, 10, 12);
-      break;
-    case 'accuser_shadow':
-      ctx2d.fillStyle = '#432B4F';
-      ctx2d.fillRect(sx - 9, sy - 24, 18, 22);
-      ctx2d.fillStyle = '#120D14';
-      ctx2d.fillRect(sx - 7, sy - 22, 14, 18);
-      ctx2d.fillStyle = '#F28D85';
-      ctx2d.fillRect(sx - 4, sy - 16, 2, 2);
-      ctx2d.fillRect(sx + 2, sy - 16, 2, 2);
-      break;
-    case 'father':
-      ctx2d.fillStyle = '#D14949';
-      ctx2d.fillRect(sx - 8, sy - 20, 16, 18);
-      ctx2d.fillStyle = '#FFF6E3';
-      ctx2d.fillRect(sx - 7, sy - 27, 14, 10);
-      break;
-    case 'banquet_table':
-      ctx2d.fillStyle = '#A6723F';
-      ctx2d.fillRect(sx - 22, sy - 16, 44, 14);
-      ctx2d.fillStyle = '#FFF099';
-      ctx2d.fillRect(sx - 16, sy - 14, 32, 4);
-      break;
-    default:
-      ctx2d.fillStyle = ent.type === 'temptress' ? '#D14949' : '#36638A';
-      ctx2d.fillRect(sx - 7, sy - 22, 14, 20);
-      ctx2d.fillStyle = '#F5DEC0';
-      ctx2d.fillRect(sx - 5, sy - 26, 10, 8);
-      break;
-  }
-}
-
-function drawFallbackProdigal(px, py) {
-  if (state.prodigal.invuln && Math.floor(performance.now() / 90) % 2 === 0) {
-    return;
-  }
-  const bob = state.prodigal.anim === 'walk' && Math.floor(performance.now() / 130) % 2 === 1 ? -1 : 0;
-
-  // Elliptical ground shadow
-  ctx2d.fillStyle = 'rgba(18, 13, 20, 0.45)';
-  ctx2d.fillRect(px - 7, py - 2, 14, 4);
-
-  const tunicColor =
-    state.prodigal.spriteKey === 'prodigal_rich'
-      ? '#D14949'
-      : state.prodigal.spriteKey === 'prodigal_restored'
-        ? '#FFF6E3'
-        : '#998F86';
-
-  // Warm sel-out outline (#1E1619)
-  ctx2d.fillStyle = '#1E1619';
-  ctx2d.fillRect(px - 8, py - 26 + bob, 16, 25);
-
-  // Body tunic
-  ctx2d.fillStyle = tunicColor;
-  ctx2d.fillRect(px - 7, py - 15 + bob, 14, 13);
-
-  if (state.prodigal.spriteKey === 'prodigal_restored') {
-    ctx2d.fillStyle = '#D14949';
-    ctx2d.fillRect(px - 7, py - 15 + bob, 14, 5);
-  }
-
-  // Head & hair
-  ctx2d.fillStyle = '#DFA882';
-  ctx2d.fillRect(px - 6, py - 24 + bob, 12, 9);
-  ctx2d.fillStyle = '#332429';
-  ctx2d.fillRect(px - 7, py - 26 + bob, 14, 4);
-
-  if (state.prodigal.spriteKey === 'prodigal_rich') {
-    ctx2d.fillStyle = '#F7C844';
-    ctx2d.fillRect(px - 6, py - 23 + bob, 12, 2);
-  }
-}
-
-function drawComicPanelOnCanvas() {
-  const seq = state.stage === 'EPILOGUE' ? 'EPILOGUE' : 'PROLOGUE';
-  const cutIdx = state.comicState?.cutIndex ?? 0;
-  const item = COMIC_DATA[seq][cutIdx] || COMIC_DATA.PROLOGUE[0];
-
-  const cached = getCachedImage(item.file);
-  if (cached && cached.status === 'ready') {
-    ctx2d.drawImage(cached.img, 0, 0, GAME_WIDTH, GAME_HEIGHT);
-    return;
-  }
-
-  // Wordless procedural pixel storybook scene (zero embedded text per ART_BIBLE.md §1.5)
-  const isPrologue = seq === 'PROLOGUE';
-  ctx2d.fillStyle = isPrologue ? '#223854' : '#120D14';
-  ctx2d.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
-
-  // Warm sky gradient bands
-  const bands = isPrologue
-    ? ['#36638A', '#D9A85B', '#F2D28B']
-    : ['#120D14', '#223854', '#36638A'];
-  ctx2d.fillStyle = bands[0];
-  ctx2d.fillRect(0, 0, GAME_WIDTH, 96);
-  ctx2d.fillStyle = bands[1];
-  ctx2d.fillRect(0, 96, GAME_WIDTH, 68);
-  ctx2d.fillStyle = bands[2];
-  ctx2d.fillRect(0, 164, GAME_WIDTH, 124);
-
-  // Judean limestone courtyard arch & olive tree
-  ctx2d.fillStyle = '#CFC7BE';
-  ctx2d.fillRect(28, 108, 92, 112);
-  ctx2d.fillStyle = '#962934';
-  ctx2d.fillRect(58, 152, 32, 68);
-  ctx2d.fillStyle = '#FFF099';
-  ctx2d.fillRect(62, 156, 24, 64);
-
-  // Olive tree
-  ctx2d.fillStyle = '#6E472B';
-  ctx2d.fillRect(142, 164, 8, 48);
-  ctx2d.fillStyle = '#78A346';
-  ctx2d.fillRect(126, 136, 40, 32);
-
-  // Father at threshold & Son silhouette shifting by cutIndex
-  ctx2d.fillStyle = '#FFF6E3';
-  ctx2d.fillRect(70, 188, 12, 26);
-  ctx2d.fillStyle = isPrologue ? '#D14949' : '#466E36';
-  const sonX = isPrologue ? 120 + cutIdx * 42 : 212 - (cutIdx === 1 ? 30 : 0);
-  ctx2d.fillRect(sonX, 192, 14, 26);
-}
-
-function renderLoop() {
-  if (!el.screenGame.hidden) {
-    drawPixelScene();
-  }
-  requestAnimationFrame(renderLoop);
+  requestAnimationFrame(renderFrame);
 }
 
 // ============================================================================
@@ -886,16 +775,18 @@ net.on(S2C_TYPES.COMIC_STATE, (msg) => {
   state.activePromptId = msg.promptId;
   state.confirmedSlots = msg.confirmedSlots || [];
   state.requiredCount = msg.requiredCount || 1;
+  state.activeBubble = null;
 
   setScreen('game');
-  const cutData = COMIC_DATA[msg.sequence]?.[msg.cutIndex];
+  const cutData = comicPlayer.getCutMeta(msg.sequence, msg.cutIndex);
   if (cutData) {
-    setNarrativeText(cutData.speaker, cutData.caption, 0);
+    setNarrativeAndBubble(cutData.speaker, cutData.caption, 0, null);
   }
   updateMyRoleAndControls();
   updateTopHud();
   updateRoleIntroBanner();
   renderSyncPromptDock();
+  syncBgmToState();
   syncDebugState();
 });
 
@@ -907,17 +798,27 @@ net.on(S2C_TYPES.STAGE_INIT, (msg) => {
   state.comicState = null;
   state.activePromptId = null;
   state.confirmedSlots = [];
+  state.activeBubble = null;
 
+  worldRenderer.resetStageSmoothing({ x: 160, y: 912 });
   setScreen('game');
-  setNarrativeText('SYSTEM', STAGE_META[msg.stage]?.subtitle || '', 0);
+  // Preserve active climax turning-point lines (prologue_wealth_granted, s2_clear, s3_repent_done) across STAGE_INIT!
+  if (performance.now() >= state.narrativeHoldUntilMs) {
+    setNarrativeAndBubble('SYSTEM', STAGE_META[msg.stage]?.subtitle || '', 0, null);
+  } else {
+    state.activeBubble = null;
+    el.worldBubble.hidden = true;
+  }
   updateMyRoleAndControls();
   updateTopHud();
   updateRoleIntroBanner();
   renderSyncPromptDock();
+  syncBgmToState();
   syncDebugState();
 });
 
 net.on(S2C_TYPES.STATE_SNAPSHOT, (msg) => {
+  const prevPhase = state.phase;
   state.lastTick = msg.tick;
   state.stage = msg.stage;
   state.phase = msg.phase;
@@ -927,6 +828,10 @@ net.on(S2C_TYPES.STATE_SNAPSHOT, (msg) => {
   state.entities = msg.entities || [];
   state.shockwave = msg.shockwave || null;
 
+  if (prevPhase !== msg.phase) {
+    syncBgmToState();
+  }
+
   updateCompassLeds();
   updateTopHud();
   updateRoleIntroBanner();
@@ -934,7 +839,16 @@ net.on(S2C_TYPES.STATE_SNAPSHOT, (msg) => {
 });
 
 net.on(S2C_TYPES.NARRATIVE_EVENT, (msg) => {
-  setNarrativeText(msg.speaker, msg.text, msg.durationMs || 0);
+  state.lastEventKey = msg.eventKey;
+  if (msg.eventKey === 's3_wind_warn') {
+    audio.playSfx('wind_warn');
+  }
+  setNarrativeAndBubble(
+    msg.speaker,
+    msg.text,
+    msg.durationMs ?? 0,
+    typeof msg.x === 'number' && typeof msg.y === 'number' ? { x: msg.x, y: msg.y } : null
+  );
   if (msg.promptId) {
     state.activePromptId = msg.promptId;
     state.confirmedSlots = msg.confirmedSlots || [];
@@ -944,15 +858,40 @@ net.on(S2C_TYPES.NARRATIVE_EVENT, (msg) => {
   syncDebugState();
 });
 
+net.on(S2C_TYPES.FX_EVENT, (msg) => {
+  if (msg.fx === FX_EVENTS.WEALTH_DEPOSIT) {
+    comicPlayer.triggerDepositFx();
+    audio.playSfx('wealth_deposit');
+    return;
+  }
+  worldRenderer.triggerFx(msg);
+
+  const sfxMap = {
+    [FX_EVENTS.DEBT_HIT]: 'debt_hit',
+    [FX_EVENTS.BANKRUPT]: 'bankrupt',
+    [FX_EVENTS.CAROB_EAT]: 'carob_eat',
+    [FX_EVENTS.CHECKPOINT_RESET]: 'checkpoint_reset',
+    [FX_EVENTS.MIRAGE_FADE]: 'mirage_fade',
+    [FX_EVENTS.SHADOW_HIT]: 'shadow_hit',
+    [FX_EVENTS.FATHER_RESCUE]: 'father_rescue',
+    [FX_EVENTS.RESTORE_ROBE]: 'restore_robe',
+  };
+  if (sfxMap[msg.fx]) {
+    audio.playSfx(sfxMap[msg.fx]);
+  }
+  syncBgmToState();
+});
+
 net.on(S2C_TYPES.GAME_COMPLETE, (msg) => {
   state.stage = 'COMPLETE';
   state.roomState = 'COMPLETE';
   state.activePromptId = null;
+  state.activeBubble = null;
   controls.releaseAll();
 
   const sum = msg.summary || {};
   const names = (sum.playerNicknames || []).join(', ') || '순례자';
-  el.journeySummaryBar.textContent = `방 ${sum.roomCode || state.roomCode} · 함께한 조원: ${names} · 여정 시간: ${sum.durationSec || 0}초 · 열매 회복: ${sum.carobsEaten || 0}회`;
+  el.journeySummaryBar.textContent = `방 ${sum.roomCode || state.roomCode} · 함께한 조원: ${names} · 여정 시간: ${sum.durationSec || 0}초 · 유혹 충돌: ${sum.totalTemptations || 0}회 · 열매 회복: ${sum.carobsEaten || 0}회 · 정죄 그림자: ${sum.shadowHits || 0}회`;
 
   setScreen('complete');
   syncDebugState();
@@ -966,59 +905,8 @@ net.on(S2C_TYPES.ERROR, (msg) => {
 });
 
 // ============================================================================
-// UI Button Bindings & Initial Boot
+// UI Controls & Boot
 // ============================================================================
-
-el.btnCreateCoop.addEventListener('click', () => {
-  state.autoStartSoloPending = false;
-  net.createRoom({
-    nickname: getNickname(),
-    solo: false,
-    debugStage: state.pendingDebugStage,
-    windSeed: state.pendingWindSeed,
-  });
-});
-
-el.btnStartSolo.addEventListener('click', () => {
-  state.autoStartSoloPending = true;
-  net.createRoom({
-    nickname: getNickname(),
-    solo: true,
-    debugStage: state.pendingDebugStage,
-    windSeed: state.pendingWindSeed,
-  });
-});
-
-el.joinForm.addEventListener('submit', (e) => {
-  e.preventDefault();
-  const code = normalizeRoomCode(el.roomCodeInput.value);
-  if (code.length !== 4) {
-    showToast('4자리 방 코드를 입력해 주세요.');
-    el.roomCodeInput.focus();
-    return;
-  }
-  net.joinRoom({
-    roomCode: code,
-    nickname: getNickname(),
-  });
-});
-
-el.btnStartGame.addEventListener('click', () => {
-  net.startGame({
-    debugStage: state.pendingDebugStage,
-    windSeed: state.pendingWindSeed,
-  });
-});
-
-el.btnCopyInvite.addEventListener('click', async () => {
-  const url = `${window.location.origin}/?room=${encodeURIComponent(state.roomCode || '')}`;
-  try {
-    await navigator.clipboard.writeText(url);
-    showToast('초대 링크가 복사되었습니다! 카톡방에 공유해 주세요.', { info: true });
-  } catch {
-    showToast(`초대 코드: ${state.roomCode}`, { info: true });
-  }
-});
 
 function configureInviteEntryUi(inviteCode) {
   const hasInvite = inviteCode && inviteCode.length === 4;
@@ -1041,11 +929,76 @@ function configureInviteEntryUi(inviteCode) {
   }
 }
 
+el.btnMuteToggle.addEventListener('click', () => {
+  audio.toggleMute();
+  refreshMuteButtonUi();
+  if (!audio.muted) audio.playSfx('ui_tap');
+  syncDebugState();
+});
+
+el.btnCreateCoop.addEventListener('click', () => {
+  audio.playSfx('ui_tap');
+  state.autoStartSoloPending = false;
+  net.createRoom({
+    nickname: getNickname(),
+    solo: false,
+    debugStage: state.pendingDebugStage,
+    windSeed: state.pendingWindSeed,
+  });
+});
+
+el.btnStartSolo.addEventListener('click', () => {
+  audio.playSfx('ui_tap');
+  state.autoStartSoloPending = true;
+  net.createRoom({
+    nickname: getNickname(),
+    solo: true,
+    debugStage: state.pendingDebugStage,
+    windSeed: state.pendingWindSeed,
+  });
+});
+
+el.joinForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  audio.playSfx('ui_tap');
+  const code = normalizeRoomCode(el.roomCodeInput.value);
+  if (code.length !== 4) {
+    showToast('4자리 방 코드를 입력해 주세요.');
+    el.roomCodeInput.focus();
+    return;
+  }
+  net.joinRoom({
+    roomCode: code,
+    nickname: getNickname(),
+  });
+});
+
+el.btnStartGame.addEventListener('click', () => {
+  audio.playSfx('confirm_ready');
+  net.startGame({
+    debugStage: state.pendingDebugStage,
+    windSeed: state.pendingWindSeed,
+  });
+});
+
+el.btnCopyInvite.addEventListener('click', async () => {
+  audio.playSfx('ui_tap');
+  const url = `${window.location.origin}/?room=${encodeURIComponent(state.roomCode || '')}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast('초대 링크가 복사되었습니다! 카톡방에 공유해 주세요.', { info: true });
+  } catch {
+    showToast(`초대 코드: ${state.roomCode}`, { info: true });
+  }
+});
+
 function handleExplicitLeaveToEntry() {
+  audio.playSfx('ui_tap');
   net.leaveRoom();
   state.roomCode = null;
   state.roomState = 'LOBBY';
   state.activePromptId = null;
+  state.activeBubble = null;
   state.players = [];
   state.assignedDirs = [];
   state.effectiveDirs = [];
@@ -1060,6 +1013,7 @@ el.btnGameLeave.addEventListener('click', handleExplicitLeaveToEntry);
 el.btnReplayNew.addEventListener('click', handleExplicitLeaveToEntry);
 
 el.btnReplaySolo.addEventListener('click', () => {
+  audio.playSfx('ui_tap');
   net.leaveRoom();
   state.autoStartSoloPending = true;
   net.createRoom({
@@ -1072,7 +1026,7 @@ el.btnSyncConfirm.addEventListener('click', () => {
   triggerSyncConfirm();
 });
 
-// Boot & URL Query Hydration (?solo=1&debugStage=STAGE_3&windSeed=42 or ?room=K7M2)
+// Boot & URL Query Hydration
 (() => {
   try {
     const savedName = localStorage.getItem('rotp_nickname');
@@ -1102,7 +1056,7 @@ el.btnSyncConfirm.addEventListener('click', () => {
   }
 
   syncDebugState();
-  requestAnimationFrame(renderLoop);
+  requestAnimationFrame(renderFrame);
 
   net.connect({
     onOpen: () => {

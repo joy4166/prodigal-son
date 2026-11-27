@@ -6,6 +6,7 @@ import {
   ROOM_STATES,
   SIM_PHASES,
   STAGES,
+  VALID_FX_EVENTS,
   VALID_PROMPT_IDS,
 } from './constants.mjs';
 
@@ -25,6 +26,7 @@ export const S2C_TYPES = Object.freeze({
   STAGE_INIT: 'stage_init',
   STATE_SNAPSHOT: 'state_snapshot',
   NARRATIVE_EVENT: 'narrative_event',
+  FX_EVENT: 'fx_event',
   COMIC_STATE: 'comic_state',
   GAME_COMPLETE: 'game_complete',
   ERROR: 'error',
@@ -338,6 +340,12 @@ export function validateServerMessage(msg) {
       if (typeof msg.eventKey !== 'string') return { ok: false, error: 'Missing eventKey' };
       if (!SPEAKERS.includes(msg.speaker)) return { ok: false, error: 'Invalid speaker' };
       if (typeof msg.text !== 'string') return { ok: false, error: 'Missing text' };
+      return { ok: true };
+
+    case S2C_TYPES.FX_EVENT:
+      if (typeof msg.fx !== 'string' || !VALID_FX_EVENTS.includes(msg.fx)) {
+        return { ok: false, error: `Invalid fx event: ${msg.fx}` };
+      }
       return { ok: true };
 
     case S2C_TYPES.COMIC_STATE:

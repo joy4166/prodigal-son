@@ -620,6 +620,11 @@ export class RoomManager {
       return;
     }
 
+    if (evt.type === 'fx_event') {
+      this.broadcastRoom(room, S2C_TYPES.FX_EVENT, evt.payload);
+      return;
+    }
+
     if (evt.type === 'game_complete') {
       room.stage = 'COMPLETE';
       room.roomState = 'COMPLETE';

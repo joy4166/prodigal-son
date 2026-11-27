@@ -58,6 +58,20 @@ export const PROMPT_IDS = Object.freeze({
 
 export const VALID_PROMPT_IDS = Object.freeze(Object.values(PROMPT_IDS));
 
+export const FX_EVENTS = Object.freeze({
+  WEALTH_DEPOSIT: 'WEALTH_DEPOSIT',
+  DEBT_HIT: 'DEBT_HIT',
+  BANKRUPT: 'BANKRUPT',
+  CAROB_EAT: 'CAROB_EAT',
+  CHECKPOINT_RESET: 'CHECKPOINT_RESET',
+  MIRAGE_FADE: 'MIRAGE_FADE',
+  SHADOW_HIT: 'SHADOW_HIT',
+  FATHER_RESCUE: 'FATHER_RESCUE',
+  RESTORE_ROBE: 'RESTORE_ROBE',
+});
+
+export const VALID_FX_EVENTS = Object.freeze(Object.values(FX_EVENTS));
+
 export const DIRS = Object.freeze(['UP', 'DOWN', 'LEFT', 'RIGHT']);
 export const CLOCKWISE_DIRS = Object.freeze(['UP', 'RIGHT', 'DOWN', 'LEFT']);
 
@@ -133,10 +147,11 @@ export const STAGE_CONFIG = Object.freeze({
   STAGE_1: Object.freeze({
     BASE_DEBT_HIT: 4_500_000,
     DEBT_GROWTH_BASE: 1.55,             // Math.round(4_500_000 * Math.pow(1.55, temptationHits))
+    MAX_CLIMAX_DEBT: -9_999_999_999,    // 왕좌 앞 강제 파산 시 치솟는 최종 부채 한도
     THRONE_TRAP_Y: 176,                 // 황금 왕좌 앞 강제 파산 트리거 Y좌표 (왕좌 y=96 도달 불가)
-    THRONE_BLOCK_Y: 144,                // 왕좌 전면 물리적 북진 차단선
-    THRONE_DRAIN_INTERVAL_SEC: 0.35,    // 왕좌 함정 진입 시 강제 추심 간격
-    BANKRUPTCY_OUTRO_SEC: 2.4,          // 파산 확정 후 암전/대사 연출 시간
+    THRONE_BLOCK_Y: 144,                // 왕좌 전면 물리적 북진 차단선 (row 8 벨벳 차단봉)
+    THRONE_DRAIN_INTERVAL_SEC: 0.22,    // 왕좌 함정 진입 시 강제 추심 간격
+    BANKRUPTCY_OUTRO_SEC: 3.2,          // 파산 확정 후 암전/두 대사(s1_bankrupt_1,2) 연출 시간
   }),
 
   STAGE_2: Object.freeze({
@@ -170,8 +185,9 @@ export const STAGE_CONFIG = Object.freeze({
     STAGGER_SEC: 0.35,                  // 접촉 시 경직 시간
     ENCIRCLEMENT_STUN_SEC: 2.2,         // 포위 절망 연출 시간 -> 이후 맨발의 아버지 등장
     FATHER_RUN_SPEED: 148,              // 맨발로 달려오는 아버지 속도 (px/sec)
+    EMBRACE_HOLD_SEC: 1.75,             // 아버지 포옹 및 은혜의 파동 유지 시간
     SHOCKWAVE_MAX_RADIUS: 260,          // 은혜의 파동 반경 (모든 그림자 즉시 소멸)
-    RESTORATION_OUTRO_SEC: 3.2,         // 회복 예복 변신 및 대문 입장 연출 시간
+    RESTORATION_OUTRO_SEC: 5.6,         // 고백(s4_son_confess) -> 예복(s4_restore_robe) -> 잔치 입장(s4_restore_feast) 연출 시간
   }),
 });
 

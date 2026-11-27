@@ -278,8 +278,8 @@ export class TouchControls {
     btn.setAttribute('aria-label', `${meta.ko} 방향 버튼`);
 
     const arrowSpan = document.createElement('span');
-    arrowSpan.className = 'dir-btn-arrow';
-    arrowSpan.textContent = meta.arrow;
+    arrowSpan.className = 'dir-btn-arrow-sprite';
+    arrowSpan.setAttribute('aria-hidden', 'true');
 
     const labelSpan = document.createElement('span');
     labelSpan.className = 'dir-btn-label';

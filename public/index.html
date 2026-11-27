@@ -146,15 +146,22 @@
             <div id="hud-secondary-stat" class="hud-sub-chip">대기</div>
           </div>
         </div>
+        <button id="btn-mute-toggle" type="button" class="hud-icon-btn" aria-label="배경음 켜기/끄기" aria-pressed="false">
+          음향
+        </button>
         <button id="btn-game-leave" type="button" class="hud-leave-btn" aria-label="방 나가기">
           나가기
         </button>
       </header>
 
-      <!-- 2. NDS Upper Screen: 320x288 Pixel Canvas + Role Intro Banner -->
+      <!-- 2. NDS Upper Screen: 320x288 Pixel Canvas + Viewport-Clamped Speech Bubble + Role Intro -->
       <section class="nds-upper-screen" aria-label="상단 픽셀 월드 화면">
-        <div class="canvas-bezel">
+        <div class="canvas-bezel" id="canvas-bezel">
           <canvas id="game-canvas" width="320" height="288"></canvas>
+          <div id="world-speech-bubble" class="world-speech-bubble" hidden>
+            <span id="bubble-speaker" class="bubble-speaker">둘째 아들</span>
+            <p id="bubble-text" class="bubble-text"></p>
+          </div>
           <div id="role-intro-overlay" class="role-intro-overlay" hidden>
             <div class="role-intro-title" id="role-intro-stage">역할 교대 안내</div>
             <div class="role-intro-arrows" id="role-intro-arrows">▲ 위</div>

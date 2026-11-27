@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1E1619" />
+  <title>돌아온 탕자: 함께 집으로</title>
+  <!-- Korean Pixel Webfonts: Galmuri11 & DungGeunMo with crisp fallback -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/galmuri@latest/dist/galmuri.css" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="app" data-screen="entry">
+    <!-- Global Toast / Error Notification -->
+    <div id="toast-banner" class="toast-banner" role="status" aria-live="polite" hidden></div>
+
+    <!-- =================================================================== -->
+    <!-- SCREEN 1: LOBBY ENTRY & WAITING ROOM                                -->
+    <!-- =================================================================== -->
+    <main id="screen-lobby" class="screen-view is-active" aria-label="대기실 및 입장 화면">
+      <!-- Entry Card (Create / Join / Solo) -->
+      <section id="lobby-entry-panel" class="nds-card lobby-panel">
+        <header class="brand-header">
+          <div class="brand-emblem" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="36" height="36" shape-rendering="crispEdges">
+              <rect x="2" y="10" width="20" height="12" fill="#CFC7BE" />
+              <rect x="4" y="6" width="16" height="4" fill="#D9A85B" />
+              <rect x="7" y="4" width="10" height="2" fill="#F7C844" />
+              <rect x="9" y="12" width="6" height="10" fill="#962934" />
+              <rect x="10" y="13" width="4" height="9" fill="#FFF099" />
+              <rect x="2" y="21" width="20" height="1" fill="#332429" />
+            </svg>
+          </div>
+          <div class="brand-titles">
+            <h1 class="game-title">돌아온 탕자: 함께 집으로</h1>
+            <p class="game-subtitle">누가복음 15장 · 2~4인 실시간 협동 픽셀 여정</p>
+          </div>
+        </header>
+
+        <div id="invite-callout" class="invite-callout" hidden>
+          <strong id="invite-callout-title">초대받은 방 입장</strong>
+          <span>이름을 확인하고 바로 참가 버튼을 눌러 합류하세요.</span>
+        </div>
+
+        <div class="field-group field-nickname">
+          <label for="nickname-input" class="field-label">나의 이름 (조원에게 표시)</label>
+          <input
+            id="nickname-input"
+            class="pixel-input"
+            type="text"
+            maxlength="12"
+            autocomplete="nickname"
+            placeholder="예: 요한, 은혜, 순례자"
+          />
+        </div>
+
+        <form id="join-room-form" class="join-bar" autocomplete="off">
+          <label for="room-code-input" class="sr-only">4자리 방 코드</label>
+          <input
+            id="room-code-input"
+            class="pixel-input code-input"
+            type="text"
+            maxlength="4"
+            inputmode="text"
+            autocapitalize="characters"
+            placeholder="코드 4자리"
+          />
+          <button id="btn-join-room" type="submit" class="pixel-btn btn-crimson">
+            방 참가
+          </button>
+        </form>
+
+        <div class="entry-actions">
+          <button id="btn-create-coop" type="button" class="pixel-btn btn-gold">
+            <span class="btn-main-text">방 만들기 (2~4인)</span>
+            <span class="btn-sub-text">4자리 방 코드 · QR 초대 생성</span>
+          </button>
+
+          <button id="btn-start-solo" type="button" class="pixel-btn btn-parchment">
+            <span class="btn-main-text">혼자 체험하기 (1인)</span>
+            <span class="btn-sub-text">4방향 단독 조작 프리뷰 모드</span>
+          </button>
+        </div>
+
+        <p class="coop-rule-tip">
+          한 명의 탕자를 조원들이 방향키를 나누어 함께 움직입니다.
+        </p>
+      </section>
+
+      <!-- Waiting Room Card (Shown once created/joined) -->
+      <section id="lobby-wait-panel" class="nds-card lobby-panel" hidden>
+        <div class="room-share-box">
+          <div id="room-qr-box" class="room-qr-box" aria-label="방 초대 QR"></div>
+          <div class="room-code-meta">
+            <div class="room-code-caption">조원 초대 코드</div>
+            <div id="lobby-room-code" class="room-code-digits">----</div>
+            <div class="room-share-btns">
+              <button id="btn-copy-invite" type="button" class="pixel-btn btn-small btn-parchment">
+                초대 링크 복사
+              </button>
+              <button id="btn-leave-lobby" type="button" class="pixel-btn btn-small btn-muted">
+                나가기
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="roster-section">
+          <div class="roster-header">
+            <h2 class="section-heading">참가 조원 및 1장 방향 배정</h2>
+            <span id="lobby-count-badge" class="count-pill">1 / 4명</span>
+          </div>
+          <ul id="lobby-slot-list" class="slot-list" aria-label="참가자 슬롯 목록"></ul>
+        </div>
+
+        <div class="lobby-footer">
+          <p id="lobby-status-hint" class="lobby-hint">
+            2명 이상 모이면 방장이 여정을 시작할 수 있습니다.
+          </p>
+          <button id="btn-start-game" type="button" class="pixel-btn btn-gold btn-block">
+            게임 시작
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- SCREEN 2: IN-GAME NDS DUAL-SCREEN SHELL                             -->
+    <!-- =================================================================== -->
+    <main id="screen-game" class="screen-view nds-shell" aria-label="게임 진행 화면" hidden>
+      <!-- 1. Top Header & Contextual Stage HUD -->
+      <header class="nds-top-hud">
+        <div class="hud-main-col">
+          <div class="hud-title-row">
+            <span id="hud-room-badge" class="hud-room-pill">방 ----</span>
+            <h2 id="hud-stage-title" class="hud-stage-title">프롤로그: 아버지의 집을 떠나</h2>
+          </div>
+          <div class="hud-gauge-row">
+            <div id="hud-primary-stat" class="hud-stat-chip">
+              <span id="hud-stat-icon" class="hud-pixel-icon" aria-hidden="true"></span>
+              <span id="hud-stat-label">여정 준비 중</span>
+            </div>
+            <div class="hud-meter-track" id="hud-meter-wrap">
+              <div id="hud-meter-fill" class="hud-meter-fill" style="width: 100%"></div>
+            </div>
+            <div id="hud-secondary-stat" class="hud-sub-chip">대기</div>
+          </div>
+        </div>
+        <button id="btn-game-leave" type="button" class="hud-leave-btn" aria-label="방 나가기">
+          나가기
+        </button>
+      </header>
+
+      <!-- 2. NDS Upper Screen: 320x288 Pixel Canvas + Role Intro Banner -->
+      <section class="nds-upper-screen" aria-label="상단 픽셀 월드 화면">
+        <div class="canvas-bezel">
+          <canvas id="game-canvas" width="320" height="288"></canvas>
+          <div id="role-intro-overlay" class="role-intro-overlay" hidden>
+            <div class="role-intro-title" id="role-intro-stage">역할 교대 안내</div>
+            <div class="role-intro-arrows" id="role-intro-arrows">▲ 위</div>
+            <div class="role-intro-sub">이번 장에서 내가 맡은 방향입니다!</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Non-Overlapping Narrative / Comic Caption Dock -->
+      <section id="narrative-dock" class="nds-narrative-dock" aria-live="polite">
+        <span id="narrative-speaker" class="speaker-tag">해설</span>
+        <p id="narrative-text" class="narrative-lines">함께 마음을 모아 여정을 시작합니다.</p>
+      </section>
+
+      <!-- 4. NDS Lower Touch Screen: Teammate Live Compass + D-Pad / Prompt Dock -->
+      <section class="nds-lower-screen" aria-label="하단 협동 컨트롤러">
+        <div class="team-compass-bar">
+          <span id="my-role-summary" class="my-role-pill">내 담당: 전체</span>
+          <div class="compass-leds" aria-label="팀원 실시간 방향 입력 상태">
+            <span class="compass-led" data-compass="UP">▲</span>
+            <span class="compass-led" data-compass="LEFT">◀</span>
+            <span class="compass-led" data-compass="DOWN">▼</span>
+            <span class="compass-led" data-compass="RIGHT">▶</span>
+          </div>
+          <span id="team-online-pill" class="online-pill">1명 연결</span>
+        </div>
+
+        <div class="controller-dock-body">
+          <!-- Multi-touch D-Pad Container -->
+          <div id="touch-pad-container" class="touch-pad-container"></div>
+
+          <!-- Non-overlapping Cooperative Sync Prompt Panel -->
+          <div id="sync-prompt-panel" class="sync-prompt-panel" hidden>
+            <div class="sync-status-row">
+              <span id="sync-prompt-hint" class="sync-prompt-hint">조원들과 함께 눌러 진행하세요</span>
+              <span id="sync-count-badge" class="sync-count-badge">0 / 1명 준비됨</span>
+            </div>
+            <div id="sync-slot-checks" class="sync-slot-checks"></div>
+            <button id="btn-sync-confirm" type="button" class="pixel-btn btn-gold sync-action-btn">
+              다음 장면으로
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- SCREEN 3: COMPLETE — RETREAT COMMUNITY REFLECTION CARD              -->
+    <!-- =================================================================== -->
+    <main id="screen-complete" class="screen-view complete-shell" aria-label="공동체 나눔 질문 카드" hidden>
+      <div class="complete-scroll-area">
+        <article class="nds-card reflection-card">
+          <header class="reflection-header">
+            <h2 class="reflection-title">돌아온 탕자: 함께 집으로 — 공동체 나눔 카드</h2>
+            <p class="reflection-sub">
+              "혼자서는 모래폭풍도, 정죄의 그림자도 뚫을 수 없었듯, 우리는 함께 걸을 때 아버지의 집으로 돌아갑니다."
+            </p>
+          </header>
+
+          <div id="journey-summary-bar" class="journey-summary-bar"></div>
+
+          <blockquote class="scripture-box">
+            <p>"아직도 거리가 먼데 아버지가 그를 보고 측은히 여겨 달려가 목을 안고 입을 맞추니" (누가복음 15:20)</p>
+            <p>"얘야 너는 항상 나와 함께 있으니 내 것이 다 네 것이로되" (누가복음 15:31)</p>
+          </blockquote>
+
+          <section class="questions-section" aria-label="공동체 나눔 질문">
+            <h3 class="section-heading">공동체 나눔 질문</h3>
+            <ol class="question-list">
+              <li>
+                <strong>나의 '황금 왕좌'와 '신기루'</strong>
+                <p>최근 내 삶에서 아버지의 품보다 더 화려하거나 안전해 보여서 쫓아갔던 '황금 왕좌'나 '신기루 집'은 무엇이었나요? 그것이 내게 참된 배부름과 쉼을 주었나요?</p>
+              </li>
+              <li>
+                <strong>정죄의 그림자 vs 맨발로 달려오시는 아버지</strong>
+                <p>하나님 앞에 나아갈 때 내 안에서는 '넌 자격이 없어'라는 정죄의 목소리가 더 크게 들리나요, 아니면 대문 문턱에서부터 나를 기다리다 맨발로 달려와 안아주시는 아버지의 사랑이 더 크게 들리나요?</p>
+              </li>
+              <li>
+                <strong>집 밖의 둘째 아들과 집 안의 맏아들</strong>
+                <p>지금 나의 모습은 아버지를 등지고 방황하던 '둘째 아들'과 더 닮아 있나요, 아니면 몸은 예배 자리에 있지만 의무감과 비교의식 속에서 아버지의 기쁨을 잃어버린 '맏아들'과 더 닮아 있나요?</p>
+              </li>
+            </ol>
+          </section>
+
+          <div class="blessing-box">
+            <strong>함께하는 1분 축복</strong>
+            <p>
+              방금 게임 속에서 내게 없던 방향키가 되어주었던 옆자리 조원의 이름을 부르며,
+              "하나님 아버지께서 오늘도 맨발로 달려와 너를 안아주신다"고 서로 한 문장으로 축복해 주세요.
+            </p>
+          </div>
+        </article>
+      </div>
+
+      <footer class="complete-footer">
+        <button id="btn-replay-new" type="button" class="pixel-btn btn-gold">
+          새 방으로 다시 플레이
+        </button>
+        <button id="btn-replay-solo" type="button" class="pixel-btn btn-parchment">
+          1인 프리뷰로 다시 보기
+        </button>
+      </footer>
+    </main>
+  </div>
+
+  <script type="module" src="/js/main.mjs"></script>
+</body>
+</html>

@@ -1,22 +1,24 @@
 {
   "name": "return-of-the-prodigal",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "돌아온 탕자: 함께 집으로 — 2-4P cooperative top-down NDS-style pixel mobile web arcade game",
   "type": "module",
   "scripts": {
     "start": "node server/index.mjs",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test tests/room-and-roles.test.mjs tests/stage-mechanics.test.mjs",
+    "test:e2e": "node --test tests/e2e-coop.test.mjs",
+    "test:load": "node scripts/load-test-200p.mjs",
     "gen:sprites": "node scripts/generate-sprites.mjs",
     "gen:maps": "node scripts/generate-maps.mjs",
-    "loadtest": "node scripts/load-test-200p.mjs"
+    "screenshots": "node scripts/capture-screenshots.mjs"
   },
   "engines": {
     "node": ">=22.0.0"
   },
   "dependencies": {
-    "playwright-core": "^1.65.1",
+    "playwright-core": "^1.58.2",
     "pngjs": "^7.0.0",
-    "ws": "^8.23.0"
+    "ws": "^8.19.0"
   }
 }

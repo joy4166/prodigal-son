@@ -593,6 +593,7 @@ export class GameSim {
 
     const snap = {
       tick: this.tickCount,
+      serverTs: Date.now(),
       stage: this.stage,
       phase: this.phase,
       prodigal: {

@@ -40,10 +40,14 @@ export class RoomManager {
 
     this.tickIntervalMs = 1000 / TICK_RATE;
     this.snapshotIntervalMs = 1000 / SNAPSHOT_RATE;
-    this.snapshotAccumMs = 0;
-    this.gcAccumMs = 0;
+    this.tickIntervalNs = BigInt(Math.round(1_000_000_000 / TICK_RATE));
+    this.snapshotIntervalNs = BigInt(Math.round(1_000_000_000 / SNAPSHOT_RATE));
+    this.gcIntervalNs = 10_000_000_000n;
 
-    this.lastTickHr = process.hrtime.bigint();
+    this.nextSimTickNs = 0n;
+    this.nextSnapshotNs = 0n;
+    this.nextGcNs = 0n;
+    this.lastSimTickNs = 0n;
     this.driftSamplesMs = [];
     this.maxDriftSamples = 300; // 10s rolling window at 30Hz
 
@@ -52,8 +56,14 @@ export class RoomManager {
 
   start() {
     if (this.loopHandle) return;
-    this.lastTickHr = process.hrtime.bigint();
-    this.loopHandle = setInterval(() => this.onMasterTick(), this.tickIntervalMs);
+    const nowNs = process.hrtime.bigint();
+    this.lastSimTickNs = nowNs;
+    this.nextSimTickNs = nowNs + this.tickIntervalNs;
+    this.nextSnapshotNs = nowNs + this.snapshotIntervalNs;
+    this.nextGcNs = nowNs + this.gcIntervalNs;
+
+    // High-precision 5ms scheduler avoids Windows 15.6ms timer quantization drift across 60 rooms / 200 clients
+    this.loopHandle = setInterval(() => this.onSchedulerPulse(), 5);
     if (typeof this.loopHandle.unref === 'function') {
       this.loopHandle.unref();
     }
@@ -571,9 +581,16 @@ export class RoomManager {
     const count = Math.max(1, room.players.length);
     const stageId = room.stage || 'STAGE_1';
     const connectedSlots = this.getConnectedSlots(room);
+    const cacheKey = `${count}:${stageId}:${connectedSlots.join(',')}`;
+
+    if (room.cachedDirections && room.cachedDirections.key === cacheKey) {
+      return room.cachedDirections;
+    }
+
     const assignedBySlot = getAssignedDirectionsBySlot(count, stageId);
     const effectiveBySlot = getEffectiveDirections(count, stageId, connectedSlots);
-    return { assignedBySlot, effectiveBySlot };
+    room.cachedDirections = { key: cacheKey, assignedBySlot, effectiveBySlot };
+    return room.cachedDirections;
   }
 
   syncRoomInputs(room) {
@@ -753,39 +770,50 @@ export class RoomManager {
     }
   }
 
-  onMasterTick() {
-    const nowHr = process.hrtime.bigint();
-    const actualElapsedMs = Number(nowHr - this.lastTickHr) / 1_000_000;
-    this.lastTickHr = nowHr;
+  onSchedulerPulse() {
+    const nowNs = process.hrtime.bigint();
 
-    const driftMs = Math.max(0, actualElapsedMs - this.tickIntervalMs);
-    this.driftSamplesMs.push(driftMs);
-    if (this.driftSamplesMs.length > this.maxDriftSamples) {
-      this.driftSamplesMs.shift();
-    }
+    if (nowNs >= this.nextSimTickNs) {
+      const actualElapsedMs = Number(nowNs - this.lastSimTickNs) / 1_000_000;
+      const driftMs = Math.max(0, Number(nowNs - this.nextSimTickNs) / 1_000_000);
+      this.lastSimTickNs = nowNs;
 
-    const dtSec = Math.min(0.1, actualElapsedMs / 1000);
-    this.snapshotAccumMs += actualElapsedMs;
-    this.gcAccumMs += actualElapsedMs;
+      // Advance target without spiral-of-death catchup bursts
+      this.nextSimTickNs += this.tickIntervalNs;
+      if (nowNs - this.nextSimTickNs > this.tickIntervalNs) {
+        this.nextSimTickNs = nowNs + this.tickIntervalNs;
+      }
 
-    const shouldBroadcastSnapshot = this.snapshotAccumMs >= this.snapshotIntervalMs - 1;
-    if (shouldBroadcastSnapshot) {
-      this.snapshotAccumMs %= this.snapshotIntervalMs;
-    }
+      this.driftSamplesMs.push(driftMs);
+      if (this.driftSamplesMs.length > this.maxDriftSamples) {
+        this.driftSamplesMs.shift();
+      }
 
-    for (const room of this.rooms.values()) {
-      if (room.roomState !== 'PLAYING' || !room.sim) continue;
-      room.sim.step(dtSec);
-
-      if (shouldBroadcastSnapshot && ARCADE_STAGES.includes(room.stage)) {
-        // Single JSON.stringify per room for 200P scalability (MASTER_PLAN.md §7.1)
-        const payload = room.sim.getSnapshotPayload();
-        this.broadcastRoom(room, S2C_TYPES.STATE_SNAPSHOT, payload);
+      const dtSec = Math.min(0.1, actualElapsedMs / 1000);
+      for (const room of this.rooms.values()) {
+        if (room.roomState === 'PLAYING' && room.sim) {
+          room.sim.step(dtSec);
+        }
       }
     }
 
-    if (this.gcAccumMs >= 10_000) {
-      this.gcAccumMs = 0;
+    if (nowNs >= this.nextSnapshotNs) {
+      this.nextSnapshotNs += this.snapshotIntervalNs;
+      if (nowNs - this.nextSnapshotNs > this.snapshotIntervalNs) {
+        this.nextSnapshotNs = nowNs + this.snapshotIntervalNs;
+      }
+
+      for (const room of this.rooms.values()) {
+        if (room.roomState === 'PLAYING' && room.sim && ARCADE_STAGES.includes(room.stage)) {
+          // Single JSON.stringify per room for 200P scalability (MASTER_PLAN.md §7.1)
+          const payload = room.sim.getSnapshotPayload();
+          this.broadcastRoom(room, S2C_TYPES.STATE_SNAPSHOT, payload);
+        }
+      }
+    }
+
+    if (nowNs >= this.nextGcNs) {
+      this.nextGcNs = nowNs + this.gcIntervalNs;
       this.collectGarbage(Date.now());
     }
   }

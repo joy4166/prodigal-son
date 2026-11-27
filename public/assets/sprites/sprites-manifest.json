@@ -1,0 +1,840 @@
+{
+  "version": 1,
+  "palette": [
+    "#4E393B",
+    "#332429",
+    "#1E1619",
+    "#120D14",
+    "#FFF6E3",
+    "#F5DEC0",
+    "#DFA882",
+    "#B57453",
+    "#F2D28B",
+    "#D9A85B",
+    "#A6723F",
+    "#6E472B",
+    "#FFF099",
+    "#F7C844",
+    "#D48E24",
+    "#8F5319",
+    "#F28D85",
+    "#D14949",
+    "#962934",
+    "#5C1926",
+    "#B8D474",
+    "#78A346",
+    "#466E36",
+    "#2A4528",
+    "#A8E0E8",
+    "#5BA3C2",
+    "#36638A",
+    "#223854",
+    "#CFC7BE",
+    "#998F86",
+    "#695E63",
+    "#432B4F"
+  ],
+  "sprites": {
+    "prodigal_rich": {
+      "file": "/assets/sprites/prodigal_rich.png",
+      "category": "character",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -6,
+        "offsetY": -8,
+        "width": 12,
+        "height": 10
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        }
+      }
+    },
+    "prodigal_ragged": {
+      "file": "/assets/sprites/prodigal_ragged.png",
+      "category": "character",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -6,
+        "offsetY": -8,
+        "width": 12,
+        "height": 10
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 7
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 7
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 7
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 7
+        }
+      }
+    },
+    "prodigal_restored": {
+      "file": "/assets/sprites/prodigal_restored.png",
+      "category": "character",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -6,
+        "offsetY": -8,
+        "width": 12,
+        "height": 10
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        }
+      }
+    },
+    "father": {
+      "file": "/assets/sprites/father.png",
+      "category": "character",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -6,
+        "offsetY": -8,
+        "width": 12,
+        "height": 10
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 10
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 10
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 10
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 10
+        }
+      }
+    },
+    "elder_brother": {
+      "file": "/assets/sprites/elder_brother.png",
+      "category": "character",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -6,
+        "offsetY": -8,
+        "width": 12,
+        "height": 10
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 6
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 6
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 6
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 6
+        }
+      }
+    },
+    "temptress": {
+      "file": "/assets/sprites/temptress.png",
+      "category": "npc",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -6,
+        "offsetY": -8,
+        "width": 12,
+        "height": 10
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 7
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 7
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 7
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 7
+        }
+      }
+    },
+    "false_friend": {
+      "file": "/assets/sprites/false_friend.png",
+      "category": "npc",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -6,
+        "offsetY": -8,
+        "width": 12,
+        "height": 10
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        }
+      }
+    },
+    "pig": {
+      "file": "/assets/sprites/pig.png",
+      "category": "hazard",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -8,
+        "offsetY": -10,
+        "width": 16,
+        "height": 10
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 9
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 9
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 9
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 9
+        }
+      }
+    },
+    "creditor": {
+      "file": "/assets/sprites/creditor.png",
+      "category": "hazard",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -6,
+        "offsetY": -8,
+        "width": 12,
+        "height": 10
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        }
+      }
+    },
+    "accuser_shadow": {
+      "file": "/assets/sprites/accuser_shadow.png",
+      "category": "hazard",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -7,
+        "offsetY": -9,
+        "width": 14,
+        "height": 11
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        }
+      }
+    },
+    "carob_pod": {
+      "file": "/assets/sprites/carob_pod.png",
+      "category": "pickup",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 2,
+      "rows": 1,
+      "anchor": {
+        "x": 12,
+        "y": 26
+      },
+      "hitbox": {
+        "offsetX": -7,
+        "offsetY": -10,
+        "width": 14,
+        "height": 12
+      },
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frames": [
+            0,
+            1
+          ],
+          "idleFrame": 0,
+          "fps": 4
+        }
+      }
+    },
+    "luxury_chest": {
+      "file": "/assets/sprites/luxury_chest.png",
+      "category": "prop",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 2,
+      "rows": 1,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -9,
+        "offsetY": -12,
+        "width": 18,
+        "height": 14
+      },
+      "animations": {
+        "closed": {
+          "row": 0,
+          "frames": [
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 1
+        },
+        "opened": {
+          "row": 0,
+          "frames": [
+            1
+          ],
+          "idleFrame": 1,
+          "fps": 1
+        }
+      }
+    },
+    "banquet_table": {
+      "file": "/assets/sprites/banquet_table.png",
+      "category": "prop",
+      "frameWidth": 48,
+      "frameHeight": 32,
+      "columns": 2,
+      "rows": 1,
+      "anchor": {
+        "x": 24,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -20,
+        "offsetY": -16,
+        "width": 40,
+        "height": 18
+      },
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frames": [
+            0,
+            1
+          ],
+          "idleFrame": 0,
+          "fps": 4
+        }
+      }
+    },
+    "throne": {
+      "file": "/assets/sprites/throne.png",
+      "category": "prop",
+      "frameWidth": 48,
+      "frameHeight": 48,
+      "columns": 2,
+      "rows": 1,
+      "anchor": {
+        "x": 24,
+        "y": 42
+      },
+      "hitbox": {
+        "offsetX": -18,
+        "offsetY": -22,
+        "width": 36,
+        "height": 24
+      },
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frames": [
+            0,
+            1
+          ],
+          "idleFrame": 0,
+          "fps": 3
+        }
+      }
+    },
+    "mirage_house": {
+      "file": "/assets/sprites/mirage_house.png",
+      "category": "prop",
+      "frameWidth": 48,
+      "frameHeight": 48,
+      "columns": 3,
+      "rows": 1,
+      "anchor": {
+        "x": 24,
+        "y": 42
+      },
+      "hitbox": {
+        "offsetX": -18,
+        "offsetY": -24,
+        "width": 36,
+        "height": 28
+      },
+      "animations": {
+        "intact": {
+          "row": 0,
+          "frames": [
+            0,
+            1
+          ],
+          "idleFrame": 0,
+          "fps": 3
+        },
+        "dissolving": {
+          "row": 0,
+          "frames": [
+            1,
+            2
+          ],
+          "idleFrame": 2,
+          "fps": 6
+        }
+      }
+    }
+  }
+}

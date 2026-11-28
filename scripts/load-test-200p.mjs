@@ -1,17 +1,21 @@
 // scripts/load-test-200p.mjs
-// Phase V2-5 Scalability & Stress Verification:
-// Spawns an isolated server process (server/index.mjs) and connects 200 concurrent WebSocket
-// players across 60 active rooms (10x 2P + 20x 3P + 30x 4P = 60 rooms, 200 players) distributed
-// across all 8 48x48 sub-stages (STAGE_1_1..STAGE_4_2, incl. Stage 4-2 shadow-tag rooms),
-// synchronizes STAGE_BRIEFING into active PLAYING, and drives 20Hz directional inputs for 30s.
+// Phase V3-5 Scalability & Stress Verification:
+// Spawns an isolated server process (server/index.mjs) with an isolated temp LEADERBOARD_PATH,
+// connects 4 projector dashboard subscribers (/?dashboard=1 -> subscribe_dashboard) PLUS
+// 200 concurrent WebSocket players across 60 active rooms (10x 2P + 20x 3P + 30x 4P = 200 players)
+// distributed across all 8 48x48 v3.1 sub-stages (STAGE_1_1..STAGE_4_2, incl. Stage 4-2 96-shadow
+// hordeShadows rooms), synchronizes STAGE_BRIEFING into PLAYING, and drives 20Hz inputs for 30s.
 //
 // Asserts:
 // - 0 unexpected dropped connections, 0 uncaught server errors, 0 protocol errors
+// - /healthz: activeRooms === 60, connectedClients === 200, dashboardSubscribers === 4
 // - Isolated server peak RSS memory < 300 MB
 // - p95 WebSocket broadcast/RTT latency < 50 ms & server 30Hz tick drift p99 < 50 ms
 
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
@@ -26,6 +30,7 @@ const SERVER_ENTRY = path.join(ROOT_DIR, 'server', 'index.mjs');
 const DURATION_MS = Number(process.env.LOAD_DURATION_MS ?? 30_000);
 const INPUT_HZ = 20;
 const INPUT_INTERVAL_MS = Math.round(1000 / INPUT_HZ);
+const DASHBOARD_SUBSCRIBER_COUNT = 4;
 
 // Exact 60 rooms / 200 players distribution: 10*2 + 20*3 + 30*4 = 20 + 60 + 120 = 200 players
 const ROOM_PLAN = [
@@ -41,11 +46,11 @@ function percentile(values, p) {
   return Math.round(sorted[idx] * 100) / 100;
 }
 
-function startIsolatedServer() {
+function startIsolatedServer(tempLbPath) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [SERVER_ENTRY], {
       cwd: ROOT_DIR,
-      env: { ...process.env, PORT: '0' },
+      env: { ...process.env, PORT: '0', LEADERBOARD_PATH: tempLbPath },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
@@ -91,6 +96,7 @@ function openLoadClient(port, statsTracker) {
       effectiveDirs: ['UP'],
       seq: 0,
       snapshotsReceived: 0,
+      leaderboardUpdatesReceived: 0,
       markClosing() {
         closingIntentionally = true;
       },
@@ -111,6 +117,8 @@ function openLoadClient(port, statsTracker) {
       } else if (msg.type === S2C_TYPES.PONG) {
         const rttMs = performance.now() - msg.clientTs;
         statsTracker.rttSamplesMs.push(rttMs);
+      } else if (msg.type === S2C_TYPES.LEADERBOARD_UPDATE) {
+        client.leaderboardUpdatesReceived += 1;
       } else if (msg.type === S2C_TYPES.ROOM_ROSTER) {
         const me = msg.players?.find((p) => p.slotIndex === client.slotIndex);
         if (me?.effectiveDirs?.length) {
@@ -121,7 +129,12 @@ function openLoadClient(port, statsTracker) {
         if (eff?.length) client.effectiveDirs = eff;
       } else if (msg.type === S2C_TYPES.STATE_SNAPSHOT) {
         client.snapshotsReceived += 1;
-        // Auto-confirm any cooperative stage prompt (e.g., stage2_repent / stage3_repent / stage_briefing_confirm)
+        if (Array.isArray(msg.slotInputs)) {
+          statsTracker.slotInputsFrames += 1;
+        }
+        if (Array.isArray(msg.hordeShadows) && msg.hordeShadows.length > statsTracker.maxHordeShadowsObserved) {
+          statsTracker.maxHordeShadowsObserved = msg.hordeShadows.length;
+        }
         if (msg.promptId && client.lastConfirmedPrompt !== `${msg.stage}:${msg.promptId}`) {
           client.lastConfirmedPrompt = `${msg.stage}:${msg.promptId}`;
           ws.send(
@@ -182,11 +195,14 @@ function openLoadClient(port, statsTracker) {
 }
 
 async function main() {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wbh-v35-load-'));
+  const tempLbPath = path.join(tmpDir, 'leaderboard.json');
+
   console.log(
-    `[load-test-200p] Booting isolated v2.1 server & spinning up ${ROOM_PLAN.length} rooms / 200 concurrent players across 8 48x48 sub-stages for ${DURATION_MS / 1000}s...`
+    `[load-test-200p] Booting isolated v3.0 server & spinning up ${DASHBOARD_SUBSCRIBER_COUNT} projector dashboards + ${ROOM_PLAN.length} rooms / 200 concurrent players across 8 48x48 sub-stages for ${DURATION_MS / 1000}s...`
   );
 
-  const { child, port, getStderr } = await startIsolatedServer();
+  const { child, port, getStderr } = await startIsolatedServer(tempLbPath);
 
   const statsTracker = {
     measuringActive: false,
@@ -200,12 +216,29 @@ async function main() {
     totalMessagesReceived: 0,
     totalBytesReceived: 0,
     maxFrameBytes: 0,
+    slotInputsFrames: 0,
+    maxHordeShadowsObserved: 0,
     stageDistribution: {},
   };
 
+  const dashboardClients = [];
   const allClients = [];
 
   try {
+    // 0. Connect 4 isolated Projector Dashboard subscribers (subscribe_dashboard)
+    for (let d = 0; d < DASHBOARD_SUBSCRIBER_COUNT; d += 1) {
+      const dashClient = await openLoadClient(port, statsTracker);
+      const lbInitP = dashClient.waitFor(S2C_TYPES.LEADERBOARD_UPDATE);
+      dashClient.ws.send(
+        JSON.stringify({
+          type: C2S_TYPES.SUBSCRIBE_DASHBOARD,
+          subscribe: true,
+        })
+      );
+      await lbInitP;
+      dashboardClients.push(dashClient);
+    }
+
     // 1. Ramp up 60 rooms (200 WebSocket connections) across STAGE_1_1..STAGE_4_2 & confirm STAGE_BRIEFING
     for (let batchStart = 0; batchStart < ROOM_PLAN.length; batchStart += 15) {
       const slice = ROOM_PLAN.slice(batchStart, batchStart + 15);
@@ -226,6 +259,8 @@ async function main() {
             JSON.stringify({
               type: C2S_TYPES.CREATE_ROOM,
               nickname: `방장${roomIdx + 1}`,
+              teamName: `수련회${roomIdx + 1}팀`,
+              roleSeed: 30000 + roomIdx,
               solo: false,
               debugStage: targetStage,
               windSeed: 2000 + roomIdx,
@@ -259,12 +294,12 @@ async function main() {
             JSON.stringify({
               type: C2S_TYPES.START_GAME,
               debugStage: targetStage,
+              roleSeed: 30000 + roomIdx,
               windSeed: 2000 + roomIdx,
             })
           );
           await Promise.all(briefWaiters);
 
-          // All players in the room confirm STAGE_BRIEFING -> enters live 48x48 PLAYING simulation!
           const playingWaiters = roomClients.map((c) =>
             c.waitFor((m) => m.type === S2C_TYPES.STAGE_INIT && m.phase === 'PLAYING')
           );
@@ -288,10 +323,14 @@ async function main() {
     const initialHealth = await fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.json());
     assert.equal(initialHealth.activeRooms, 60);
     assert.equal(initialHealth.connectedClients, 200);
+    assert.equal(initialHealth.dashboardSubscribers, DASHBOARD_SUBSCRIBER_COUNT);
     statsTracker.healthSamples.push(initialHealth);
 
+    const apiLbCheck = await fetch(`http://127.0.0.1:${port}/api/leaderboard`).then((r) => r.json());
+    assert.ok(Array.isArray(apiLbCheck.fastest) && Array.isArray(apiLbCheck.leastHits));
+
     console.log(
-      `[load-test-200p] All 60 rooms / 200 players in PLAYING across 8 sub-stages! Running 20Hz input stress for ${DURATION_MS / 1000}s...`
+      `[load-test-200p] All 60 rooms / 200 players + ${DASHBOARD_SUBSCRIBER_COUNT} dashboards active! Running 20Hz input stress for ${DURATION_MS / 1000}s...`
     );
 
     // 2. Drive 20Hz directional inputs across all 200 clients + periodic RTT ping & /healthz sampling
@@ -360,10 +399,11 @@ async function main() {
     statsTracker.healthSamples.push(finalHealth);
     const actualDurationSec = (performance.now() - startMs) / 1000;
 
-    // 3. Cleanly close all 200 sockets
-    for (const c of allClients) c.markClosing();
+    // 3. Cleanly close all 200 player sockets + 4 dashboard sockets
+    const everySocket = [...allClients, ...dashboardClients];
+    for (const c of everySocket) c.markClosing();
     await Promise.all(
-      allClients.map(
+      everySocket.map(
         (c) =>
           new Promise((res) => {
             if (c.ws.readyState === WebSocket.CLOSED) return res();
@@ -393,10 +433,11 @@ async function main() {
 
     const report = {
       ok: true,
-      version: '2.1',
+      version: '3.0',
       durationSec: Math.round(actualDurationSec * 10) / 10,
       rooms: 60,
       roomBreakdown: '10x 2P + 20x 3P + 30x 4P',
+      dashboardSubscribers: DASHBOARD_SUBSCRIBER_COUNT,
       stageDistribution: statsTracker.stageDistribution,
       concurrentPlayers: 200,
       inputRateHz: INPUT_HZ,
@@ -409,6 +450,7 @@ async function main() {
       snapshotJitterP95Ms: jitterP95Ms,
       avgSnapshotRateHz: avgSnapshotHz,
       maxSnapshotFrameBytes: statsTracker.maxFrameBytes,
+      slotInputsFramesVerified: statsTracker.slotInputsFrames,
       totalInputsSent: statsTracker.totalMessagesSent,
       totalMessagesReceived: statsTracker.totalMessagesReceived,
       throughputMBps:
@@ -423,6 +465,8 @@ async function main() {
     assert.equal(statsTracker.protocolErrors.length, 0, `Protocol errors: ${statsTracker.protocolErrors.join('; ')}`);
     assert.equal(stderrOutput, '', `Uncaught server stderr output: ${stderrOutput}`);
     assert.equal(finalHealth.connectedClients, 200, 'All 200 clients must remain connected through end of test');
+    assert.equal(finalHealth.dashboardSubscribers, DASHBOARD_SUBSCRIBER_COUNT, 'All dashboard subscribers must remain connected');
+    assert.ok(statsTracker.slotInputsFrames > 100_000, 'Snapshots must carry v3.0 slotInputs arrays');
     assert.ok(peakRssMB < 300, `Server RSS ${peakRssMB}MB exceeded 300MB limit`);
     assert.ok(rttP95Ms < 50, `WS broadcast/RTT p95 ${rttP95Ms}ms exceeded 50ms limit`);
     assert.ok(maxTickDriftP99Ms < 50, `Server tick drift p99 ${maxTickDriftP99Ms}ms exceeded 50ms limit`);
@@ -430,6 +474,7 @@ async function main() {
   } finally {
     child.kill('SIGTERM');
     await new Promise((res) => child.once('exit', res));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 

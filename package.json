@@ -1,8 +1,8 @@
 {
   "name": "return-of-the-prodigal",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
-  "description": "Way Back Home — 돌아온 탕자: 함께 집으로 (2~4P cooperative 2D NDS-style pixel mobile web arcade game)",
+  "description": "Way Back Home — 돌아온 탕자: 함께 집으로 (v3.0 2~4P cooperative 2D NDS-style pixel mobile/tablet web arcade game)",
   "type": "module",
   "scripts": {
     "start": "node server/index.mjs",

@@ -1,6 +1,6 @@
 // public/js/audio.mjs
-// Dependency-free Web Audio API 8-bit NDS chiptune BGM & SFX engine (v2.1).
-// Supports all 8 sub-stages, dramatic stage climaxes, and lingering starry ending chords.
+// Dependency-free Web Audio API 8-bit NDS chiptune BGM & SFX engine (v3.1).
+// Supports all 8 sub-stages, 12-gimmick SFX, Stage 4 guilt heartbeat pulse, Golden Path & Dawn Embrace chords.
 
 const MUTE_STORAGE_KEY = 'rotp_audio_muted_v1';
 
@@ -118,6 +118,7 @@ export class ChiptuneAudio {
     this.currentThemeKey = null;
     this.stepIndex = 0;
     this.loopTimer = null;
+    this.nextHeartbeatMs = 0;
 
     this.bindGestureUnlock();
   }
@@ -247,6 +248,23 @@ export class ChiptuneAudio {
     osc.stop(start + durationSec + 0.02);
   }
 
+  /**
+   * Stage 4 rising heartbeat pulse driven by stats.guilt (24..100).
+   */
+  tickGuiltHeartbeat(guilt = 0, nowMs = performance.now()) {
+    const g = Number(guilt) || 0;
+    if (this.muted || g < 24 || !this.ctx || this.ctx.state !== 'running') return;
+    if (nowMs < this.nextHeartbeatMs) return;
+
+    const ratio = Math.max(0, Math.min(1, g / 100));
+    const intervalMs = 1150 - ratio * 620; // 1.15s down to 0.53s at guilt=100
+    this.nextHeartbeatMs = nowMs + intervalMs;
+
+    const peak = 0.032 + ratio * 0.042;
+    this.triggerTone(62, 0.09, 'triangle', peak, 0, 42);
+    this.triggerTone(54, 0.12, 'triangle', peak * 0.85, 0.14, 36);
+  }
+
   playSfx(name) {
     if (this.muted) return;
     const ctx = this.ensureContext();
@@ -264,8 +282,11 @@ export class ChiptuneAudio {
         this.triggerTone(587.3, 0.08, 'square', 0.05, 0);
         this.triggerTone(880, 0.12, 'square', 0.05, 0.07);
         break;
+      case 'tug_of_war':
+        this.triggerTone(185, 0.07, 'sawtooth', 0.05, 0, 145);
+        this.triggerTone(175, 0.08, 'sawtooth', 0.05, 0.08, 130);
+        break;
       case 'wealth_deposit':
-        // Celebratory 7-note ascending golden arpeggio for ₩ 100,000,000 showcase!
         [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093.0].forEach((f, i) => {
           this.triggerTone(f, 0.22, i < 4 ? 'square' : 'triangle', 0.065, i * 0.085);
         });
@@ -286,7 +307,6 @@ export class ChiptuneAudio {
         break;
       case 'spotlight_isolate':
       case 'lights_out':
-        // Heavy stage breaker shutoff thud
         this.triggerTone(140, 0.22, 'sawtooth', 0.09, 0, 42);
         this.triggerTone(82, 0.28, 'triangle', 0.08, 0.04, 36);
         break;
@@ -310,13 +330,38 @@ export class ChiptuneAudio {
           this.triggerTone(f, 0.14, 'triangle', 0.065, i * 0.065);
         });
         break;
+      case 'timed_switch_open':
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+          this.triggerTone(f, 0.11, 'square', 0.055, i * 0.055);
+        });
+        break;
+      case 'timed_gate_close':
+        this.triggerTone(196.0, 0.14, 'sawtooth', 0.07, 0, 98.0);
+        this.triggerTone(110.0, 0.22, 'triangle', 0.08, 0.06, 55.0);
+        break;
+      case 'slip_slide':
+        this.triggerTone(420, 0.16, 'triangle', 0.048, 0, 620);
+        break;
+      case 'stealth_alert':
+        this.triggerTone(880, 0.08, 'sawtooth', 0.075, 0);
+        this.triggerTone(1174.66, 0.14, 'sawtooth', 0.075, 0.07);
+        break;
+      case 'barrel_hit':
+        this.triggerTone(180, 0.14, 'sawtooth', 0.075, 0, 72);
+        break;
       case 'trap_alert':
         this.triggerTone(987.77, 0.07, 'square', 0.065, 0);
         this.triggerTone(1318.51, 0.11, 'square', 0.065, 0.065);
         break;
       case 'thorn_prick':
+      case 'cactus_bounce':
         this.triggerTone(349.23, 0.08, 'sawtooth', 0.065, 0);
         this.triggerTone(233.08, 0.14, 'sawtooth', 0.065, 0.06);
+        break;
+      case 'whirlwind_teleport':
+        [392.0, 493.88, 587.33, 783.99, 987.77].forEach((f, i) => {
+          this.triggerTone(f, 0.14, 'triangle', 0.055, i * 0.055);
+        });
         break;
       case 'wind_warn':
         this.triggerTone(784, 0.08, 'square', 0.045, 0);
@@ -328,12 +373,24 @@ export class ChiptuneAudio {
         });
         break;
       case 'shadow_hit':
+      case 'guilt_echo_hit':
         this.triggerTone(146.83, 0.18, 'sawtooth', 0.075, 0);
         this.triggerTone(110.0, 0.24, 'sawtooth', 0.075, 0.09);
         break;
+      case 'guilt_overwhelm':
+        [196.0, 155.56, 130.81, 98.0].forEach((f, i) => {
+          this.triggerTone(f, 0.24, 'sawtooth', 0.075, i * 0.11);
+        });
+        break;
+      case 'lantern_purify':
+        [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((f, i) => {
+          this.triggerTone(f, 0.24, 'triangle', 0.065, i * 0.06);
+        });
+        break;
       case 'gate_light_burst':
-        [440.0, 554.37, 659.25, 880.0, 1108.73].forEach((f, i) => {
-          this.triggerTone(f, 0.34, 'triangle', 0.065, i * 0.06);
+      case 'grace_path_cleave':
+        [440.0, 554.37, 659.25, 880.0, 1108.73, 1318.51].forEach((f, i) => {
+          this.triggerTone(f, 0.34, 'triangle', 0.07, i * 0.055);
         });
         break;
       case 'father_rescue':
@@ -341,11 +398,12 @@ export class ChiptuneAudio {
           this.triggerTone(f, 0.28, 'triangle', 0.075, i * 0.08);
         });
         break;
+      case 'dawn_embrace':
       case 'triple_shockwave':
-        [0, 0.28, 0.56].forEach((offset, waveIdx) => {
+        [0, 0.26, 0.52].forEach((offset, waveIdx) => {
           const base = 523.25 * Math.pow(1.12246, waveIdx);
-          this.triggerTone(base, 0.42, 'triangle', 0.07, offset);
-          this.triggerTone(base * 1.5, 0.42, 'triangle', 0.055, offset + 0.04);
+          this.triggerTone(base, 0.48, 'triangle', 0.07, offset);
+          this.triggerTone(base * 1.5, 0.48, 'triangle', 0.058, offset + 0.04);
         });
         break;
       case 'restore_robe':
@@ -354,7 +412,6 @@ export class ChiptuneAudio {
         });
         break;
       case 'ending_chord':
-        // Warm lingering Fmaj9 starry night chord
         [174.61, 261.63, 349.23, 440.0, 523.25, 659.25, 783.99].forEach((f, i) => {
           this.triggerTone(f, 2.2, 'triangle', 0.042, i * 0.09);
         });

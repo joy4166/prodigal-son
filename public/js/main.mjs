@@ -1,10 +1,14 @@
 // public/js/main.mjs
-// v2.1 Main client orchestrator for 「Way Back Home — 돌아온 탕자: 함께 집으로」
-// Integrates Lobby Logo, STAGE_BRIEFING Card, 2D WorldRenderer, ComicPlayer Cut 3 Showcase,
-// ChiptuneAudio, 2D-projected Korean speech bubbles, Minimalist Starry Ending, and window.__GAME_STATE__.
+// v3.1 Main client orchestrator for 「Way Back Home — 돌아온 탕자: 함께 집으로」
+// Integrates 3-tier responsive layout (Phone / iPad Portrait Split-Pad / iPad Landscape 2-Col),
+// Physical Gamepad polling, Live Teammate Pressed-Key Badges (slotInputs DIR_BIT) & Tug-of-War conflict UI,
+// 12-Gimmick & Stage 4 Golden Path / Dawn Embrace Renderer, High-DPI Floating Popups,
+// Serene Starry Ending, Hall of Fame Leaderboard Modal + /?dashboard=1 Projector Mode, and window.__GAME_STATE__.
 
 import {
   ARCADE_STAGES,
+  DEFAULT_ROLE_SEED,
+  DIRS,
   DIR_META,
   FX_EVENTS,
   PROMPT_IDS,
@@ -12,13 +16,21 @@ import {
   STAGE_CONFIG,
   STAGE_META,
   WIND_VECTORS_8,
+  computeSplitPadAssignment,
+  decodeDirsBitmask,
   getAssignedDirections,
   getStageRotationIndex,
 } from '/shared/constants.mjs';
-import { S2C_TYPES, normalizeRoomCode, sanitizeNickname } from '/shared/protocol.mjs';
+import {
+  S2C_TYPES,
+  normalizeRoomCode,
+  sanitizeNickname,
+  sanitizeTeamName,
+} from '/shared/protocol.mjs';
 import { ChiptuneAudio } from '/js/audio.mjs';
 import { ComicPlayer } from '/js/comic-player.mjs';
-import { TouchControls } from '/js/controls.mjs';
+import { TouchControls, detectLayoutTier } from '/js/controls.mjs';
+import { LeaderboardController, formatHitsCount, formatPlayTimeMs } from '/js/leaderboard-ui.mjs';
 import { GameNet } from '/js/net.mjs';
 import { renderQrSvg } from '/js/qr-mini.mjs';
 import { WorldRenderer } from '/js/renderer.mjs';
@@ -29,13 +41,23 @@ const SPEAKER_LABELS_KO = Object.freeze({
   TEMPTRESS: '유혹의 소리',
   FALSE_FRIEND: '거짓 친구',
   CREDITOR: '추심원',
+  GUARD: '경비병',
   ACCUSER: '정죄의 그림자',
   FATHER: '아버지',
   ELDER_BROTHER: '맏아들',
   SYSTEM: '알림',
 });
 
-// NARRATIVE_SCRIPT.md v2.1 §§1–4 exact prompt CTA labels
+function resolveSpeakerLabelKo(speaker, eventKey = '') {
+  if (
+    speaker === 'CREDITOR' &&
+    (state.stage.startsWith('STAGE_1') || eventKey === 's1_stealth_alert')
+  ) {
+    return SPEAKER_LABELS_KO.GUARD;
+  }
+  return SPEAKER_LABELS_KO[speaker] || '안내';
+}
+
 const PROMPT_UI_META = Object.freeze({
   [PROMPT_IDS.PROLOGUE_CUT_0]: {
     button: '다음 장면 (1/4)',
@@ -88,9 +110,10 @@ const UI_ICONS = Object.freeze({
   carob: '/assets/ui/icon_carob.png',
   wind: '/assets/ui/icon_wind_arrow.png',
   ring: '/assets/ui/icon_grace_ring.png',
+  lantern: '/assets/ui/icon_lantern.png',
+  trophy: '/assets/ui/icon_trophy.png',
 });
 
-// Pre-seeded twinkling stars for the Minimalist Judean Starry Night Ending
 const ENDING_STARS = Array.from({ length: 58 }, (_, i) => ({
   x: (i * 53 + 17) % 320,
   y: (i * 37 + 11) % 410,
@@ -101,8 +124,13 @@ const ENDING_STARS = Array.from({ length: 58 }, (_, i) => ({
 }));
 
 const state = {
+  screen: 'entry',
+  isDashboardMode: false,
   playerId: null,
   roomCode: null,
+  teamName: '',
+  roleSeed: DEFAULT_ROLE_SEED,
+  previewDirsBySlot: {},
   roomState: 'LOBBY',
   solo: false,
   stage: 'PROLOGUE',
@@ -113,6 +141,7 @@ const state = {
   assignedDirs: [],
   effectiveDirs: [],
   activeDirs: { UP: false, DOWN: false, LEFT: false, RIGHT: false },
+  slotInputs: [],
   prodigal: {
     x: 384,
     y: 672,
@@ -124,10 +153,16 @@ const state = {
     spriteKey: 'prodigal_rich',
     invuln: false,
     stunned: false,
+    sliding: false,
+    hidden: false,
+    tugOfWar: { x: false, y: false },
   },
   waypoint: null,
   stats: {},
   entities: [],
+  hordeShadows: [],
+  gracePath: null,
+  dawnWaveProgress: undefined,
   shockwaves: [],
   shockwave: null,
   climaxBeat: 0,
@@ -141,13 +176,15 @@ const state = {
   lastEventKey: null,
   narrativeHoldUntilMs: 0,
   activeBubble: null,
-  endingPhase: null, // 'LOGO_HOLD' | 'CLOSING_LINES' | 'READY' | null
+  endingPhase: null,
+  completionSummary: null,
   endingLinesTimer: null,
   endingUnlockTimer: null,
   autoStartSoloPending: false,
   pendingDebugStage: undefined,
   pendingWindSeed: undefined,
   pendingSkipBriefing: false,
+  pendingRoleSeed: undefined,
   narrativeClearTimer: null,
 };
 
@@ -160,14 +197,18 @@ const el = {
   inviteCallout: document.getElementById('invite-callout'),
   inviteCalloutTitle: document.getElementById('invite-callout-title'),
   nicknameInput: document.getElementById('nickname-input'),
+  teamNameInput: document.getElementById('team-name-input'),
   roomCodeInput: document.getElementById('room-code-input'),
   joinForm: document.getElementById('join-room-form'),
   btnJoinRoom: document.getElementById('btn-join-room'),
   btnCreateCoop: document.getElementById('btn-create-coop'),
   btnStartSolo: document.getElementById('btn-start-solo'),
+  btnOpenLeaderboard: document.getElementById('btn-open-leaderboard'),
   roomQrBox: document.getElementById('room-qr-box'),
+  lobbyTeamName: document.getElementById('lobby-team-name'),
   lobbyRoomCode: document.getElementById('lobby-room-code'),
   btnCopyInvite: document.getElementById('btn-copy-invite'),
+  btnWaitLeaderboard: document.getElementById('btn-wait-leaderboard'),
   btnLeaveLobby: document.getElementById('btn-leave-lobby'),
   lobbyCountBadge: document.getElementById('lobby-count-badge'),
   lobbySlotList: document.getElementById('lobby-slot-list'),
@@ -176,6 +217,7 @@ const el = {
 
   screenGame: document.getElementById('screen-game'),
   hudRoomBadge: document.getElementById('hud-room-badge'),
+  hudTeamBadge: document.getElementById('hud-team-badge'),
   hudStageTitle: document.getElementById('hud-stage-title'),
   btnMuteToggle: document.getElementById('btn-mute-toggle'),
   btnGameLeave: document.getElementById('btn-game-leave'),
@@ -188,6 +230,7 @@ const el = {
   canvasBezel: document.getElementById('canvas-bezel'),
   canvas: document.getElementById('game-canvas'),
   guiltTagsLayer: document.getElementById('guilt-tags-layer'),
+  worldPopupsLayer: document.getElementById('world-popups-layer'),
   worldBubble: document.getElementById('world-speech-bubble'),
   bubbleSpeaker: document.getElementById('bubble-speaker'),
   bubbleText: document.getElementById('bubble-text'),
@@ -199,8 +242,10 @@ const el = {
   narrativeSpeaker: document.getElementById('narrative-speaker'),
   narrativeText: document.getElementById('narrative-text'),
   myRoleSummary: document.getElementById('my-role-summary'),
+  gamepadStatusPill: document.getElementById('gamepad-status-pill'),
   teamOnlinePill: document.getElementById('team-online-pill'),
   compassLeds: [...document.querySelectorAll('[data-compass]')],
+  teammateInputStrip: document.getElementById('teammate-input-strip'),
   touchPadContainer: document.getElementById('touch-pad-container'),
   syncPromptPanel: document.getElementById('sync-prompt-panel'),
   syncPromptHint: document.getElementById('sync-prompt-hint'),
@@ -211,7 +256,24 @@ const el = {
   screenComplete: document.getElementById('screen-complete'),
   endingSkyCanvas: document.getElementById('ending-sky-canvas'),
   endingClosingLines: document.getElementById('ending-closing-lines'),
+  endingSummaryPill: document.getElementById('ending-summary-pill'),
+  btnEndingLeaderboard: document.getElementById('btn-ending-leaderboard'),
   btnReturnTitle: document.getElementById('btn-return-title'),
+
+  screenDashboard: document.getElementById('screen-dashboard'),
+  dashTotalClears: document.getElementById('dash-total-clears'),
+  dashStatusPill: document.getElementById('dash-status-pill'),
+  dashUpdatedAt: document.getElementById('dash-updated-at'),
+  dashFastestBody: document.getElementById('dash-fastest-tbody'),
+  dashLeastHitsBody: document.getElementById('dash-leasthits-tbody'),
+
+  leaderboardDialog: document.getElementById('leaderboard-dialog'),
+  modalBoardsWrap: document.getElementById('lb-modal-boards'),
+  modalTabFastest: document.getElementById('lb-tab-fastest'),
+  modalTabLeastHits: document.getElementById('lb-tab-leasthits'),
+  modalTotalClears: document.getElementById('modal-total-clears'),
+  modalFastestBody: document.getElementById('modal-fastest-tbody'),
+  modalLeastHitsBody: document.getElementById('modal-leasthits-tbody'),
 };
 
 const net = new GameNet();
@@ -220,6 +282,22 @@ const comicPlayer = new ComicPlayer();
 const worldRenderer = new WorldRenderer(el.canvas);
 worldRenderer.preloadAssets().then(() => syncDebugState());
 
+const leaderboardUi = new LeaderboardController({
+  dialogEl: el.leaderboardDialog,
+  modalBoardsWrap: el.modalBoardsWrap,
+  modalTabFastest: el.modalTabFastest,
+  modalTabLeastHits: el.modalTabLeastHits,
+  modalFastestBody: el.modalFastestBody,
+  modalLeastHitsBody: el.modalLeastHitsBody,
+  modalTotalClears: el.modalTotalClears,
+  dashFastestBody: el.dashFastestBody,
+  dashLeastHitsBody: el.dashLeastHitsBody,
+  dashTotalClears: el.dashTotalClears,
+  dashStatusPill: el.dashStatusPill,
+  dashUpdatedAt: el.dashUpdatedAt,
+  onModalStateChange: () => syncDebugState(),
+});
+
 const controls = new TouchControls({
   padContainer: el.touchPadContainer,
   onInputChange: (dirs, seq) => {
@@ -227,7 +305,7 @@ const controls = new TouchControls({
     for (const d of state.effectiveDirs) {
       state.activeDirs[d] = Boolean(dirs[d]);
     }
-    updateCompassLeds();
+    updateCompassAndTeammateStrip();
     syncDebugState();
   },
   onConfirmAction: () => {
@@ -236,6 +314,11 @@ const controls = new TouchControls({
       return true;
     }
     return false;
+  },
+  onLayoutOrGamepadChange: () => {
+    syncLayoutAndGamepadUi();
+    updateCompassAndTeammateStrip();
+    syncDebugState();
   },
 });
 
@@ -246,7 +329,16 @@ function refreshMuteButtonUi() {
 }
 refreshMuteButtonUi();
 
+function syncLayoutAndGamepadUi() {
+  const tier = detectLayoutTier(state.isDashboardMode);
+  el.app.dataset.layoutTier = tier;
+  if (el.gamepadStatusPill) {
+    el.gamepadStatusPill.hidden = !controls.gamepadConnected;
+  }
+}
+
 function syncBgmToState() {
+  if (state.isDashboardMode) return;
   if (state.roomState === 'LOBBY') {
     audio.setBgmTheme('LOBBY');
     return;
@@ -289,12 +381,47 @@ function showToast(message, { info = false, durationMs = 3000 } = {}) {
 }
 
 function syncDebugState() {
+  const layoutTier = detectLayoutTier(state.isDashboardMode);
+  const splitPadAssignment = computeSplitPadAssignment(state.effectiveDirs);
+  const hordeCount = Array.isArray(state.hordeShadows)
+    ? Math.floor(state.hordeShadows.length / 4)
+    : 0;
+  const entityShadows = state.entities.filter((e) => e.type === 'accuser_shadow').length;
+  const climaxShadowCount = Math.max(hordeCount, entityShadows);
+  const summary = state.completionSummary;
+
   window.__GAME_STATE__ = {
+    // MASTER_PLAN.md v3.1 §6.3 required hooks
+    screen: state.screen,
     roomCode: state.roomCode,
-    roomState: state.roomState,
+    teamName: state.teamName,
+    slotIndex: state.slotIndex,
+    playerCount: Math.max(1, state.players.length || 1),
+    roleSeed: state.roleSeed,
     stage: state.stage,
     phase: state.phase,
-    slotIndex: state.slotIndex,
+    layoutTier,
+    splitPadAssignment,
+    gamepadConnected: Boolean(controls.gamepadConnected),
+    slotInputs: [...state.slotInputs],
+    tugOfWar: {
+      x: Boolean(state.prodigal?.tugOfWar?.x),
+      y: Boolean(state.prodigal?.tugOfWar?.y),
+    },
+    guilt: Number(state.stats?.guilt || 0),
+    activePlayTimeMs: Number(
+      summary?.activePlayTimeMs ?? state.stats?.activePlayTimeMs ?? 0
+    ),
+    totalHazardHits: Number(
+      summary?.totalHazardHits ?? state.stats?.hazardHits ?? 0
+    ),
+    climaxShadowCount,
+    endingPhase: state.endingPhase,
+    waypoint: state.waypoint ? { ...state.waypoint } : null,
+    leaderboardModalOpen: Boolean(el.leaderboardDialog?.open),
+
+    // Extended & v2-compatible telemetry hooks
+    roomState: state.roomState,
     hostSlot: state.hostSlot,
     solo: state.solo,
     stageRotationIndex: ARCADE_STAGES.includes(state.stage)
@@ -306,24 +433,26 @@ function syncDebugState() {
     prodigal: { ...state.prodigal },
     cameraX: Math.round(worldRenderer.cameraX),
     cameraY: Math.round(worldRenderer.cameraY),
-    waypoint: state.waypoint ? { ...state.waypoint } : null,
     objectiveWaypoint: state.waypoint ? { ...state.waypoint } : null,
     briefing: state.briefing ? { ...state.briefing } : null,
     stats: { ...state.stats },
     entitiesCount: state.entities.length,
+    gracePath: state.gracePath ? { ...state.gracePath } : null,
+    dawnWaveProgress: state.dawnWaveProgress ?? null,
     climaxBeat: state.climaxBeat,
     shockwavesCount: state.shockwaves.length,
     activePromptId: state.activePromptId,
     activePrompts: state.activePromptId ? [state.activePromptId] : [],
     confirmedSlots: [...state.confirmedSlots],
     requiredCount: state.requiredCount,
-    endingPhase: state.endingPhase,
     lastTick: state.lastTick,
     connectedCount: state.connectedCount,
     lastEventKey: state.lastEventKey,
     audioMuted: audio.muted,
     assetsReady: worldRenderer.assetsReady,
     players: state.players.map((p) => ({ ...p })),
+    completionSummary: summary ? { ...summary } : null,
+    leaderboardTotalClears: leaderboardUi.data.totalClears,
   };
 }
 
@@ -334,15 +463,56 @@ function clearEndingTimers() {
   state.endingUnlockTimer = null;
 }
 
+function updateEndingSummaryPillContent() {
+  if (!el.endingSummaryPill) return;
+  el.endingSummaryPill.innerHTML = '';
+
+  const s = state.completionSummary;
+  const tName = s?.teamName || state.teamName || '귀향 팀';
+  const playTime = formatPlayTimeMs(s?.activePlayTimeMs ?? state.stats?.activePlayTimeMs ?? 0);
+  const hits = formatHitsCount(s?.totalHazardHits ?? state.stats?.hazardHits ?? 0);
+
+  const line1 = document.createElement('div');
+  line1.className = 'ending-summary-line1';
+  line1.textContent = `${tName} · 플레이 ${playTime} · 충돌 ${hits}`;
+  el.endingSummaryPill.appendChild(line1);
+
+  const rankParts = [];
+  if (s?.fastestRank) rankParts.push(`최단 시간 #${s.fastestRank}`);
+  if (s?.leastHitsRank) rankParts.push(`최소 충돌 #${s.leastHitsRank}`);
+
+  if (rankParts.length > 0 || s?.eligibleForLeaderboard) {
+    const line2 = document.createElement('div');
+    line2.className = 'ending-summary-line2';
+    const icon = document.createElement('img');
+    icon.src = UI_ICONS.trophy;
+    icon.width = 14;
+    icon.height = 14;
+    icon.alt = '';
+    icon.className = 'pixel-inline-icon';
+    const textSpan = document.createElement('span');
+    textSpan.textContent =
+      rankParts.length > 0 ? rankParts.join(' · ') : '공식 협동 완주 기록 등재';
+    line2.append(icon, textSpan);
+    el.endingSummaryPill.appendChild(line2);
+  }
+}
+
 function enterStarryEnding() {
+  updateEndingSummaryPillContent();
   if (state.endingPhase !== null && !el.screenComplete.hidden) {
     return;
   }
   clearEndingTimers();
   state.endingPhase = 'LOGO_HOLD';
+
   el.endingClosingLines.classList.remove('is-visible');
+  el.endingSummaryPill.classList.remove('is-unlocked');
+  el.btnEndingLeaderboard.disabled = true;
+  el.btnEndingLeaderboard.classList.remove('is-unlocked');
   el.btnReturnTitle.disabled = true;
   el.btnReturnTitle.classList.remove('is-unlocked');
+
   setScreen('complete');
   audio.playSfx('ending_chord');
   syncDebugState();
@@ -360,6 +530,10 @@ function enterStarryEnding() {
   state.endingUnlockTimer = setTimeout(() => {
     if (state.roomState !== 'COMPLETE') return;
     state.endingPhase = 'READY';
+    updateEndingSummaryPillContent();
+    el.endingSummaryPill.classList.add('is-unlocked');
+    el.btnEndingLeaderboard.disabled = false;
+    el.btnEndingLeaderboard.classList.add('is-unlocked');
     el.btnReturnTitle.disabled = false;
     el.btnReturnTitle.classList.add('is-unlocked');
     syncDebugState();
@@ -381,7 +555,6 @@ function renderEndingStarSky(nowMs) {
   ctx.fillStyle = skyGrad;
   ctx.fillRect(0, 0, w, h);
 
-  // Twinkling pixel stars across Judean night sky
   for (const s of ENDING_STARS) {
     const twinkle = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(nowMs * s.speed + s.phase));
     ctx.globalAlpha = twinkle;
@@ -390,7 +563,6 @@ function renderEndingStarSky(nowMs) {
   }
   ctx.globalAlpha = 1;
 
-  // Distant Judean olive hill silhouette along the bottom horizon
   ctx.fillStyle = '#120D14';
   ctx.beginPath();
   ctx.moveTo(0, h);
@@ -403,17 +575,23 @@ function renderEndingStarSky(nowMs) {
 }
 
 function setScreen(mode) {
+  state.screen = mode;
   el.app.dataset.screen = mode;
+  syncLayoutAndGamepadUi();
+
   el.screenLobby.hidden = mode !== 'entry' && mode !== 'waiting';
   el.lobbyEntryPanel.hidden = mode !== 'entry';
   el.lobbyWaitPanel.hidden = mode !== 'waiting';
   el.screenGame.hidden = mode !== 'game';
   el.screenComplete.hidden = mode !== 'complete';
+  el.screenDashboard.hidden = mode !== 'dashboard';
 
   if (mode !== 'game') {
     controls.setEnabled(false);
+    controls.setKneelMash(false);
     el.worldBubble.hidden = true;
     el.guiltTagsLayer.hidden = true;
+    if (el.worldPopupsLayer) el.worldPopupsLayer.hidden = true;
     el.stageBriefingOverlay.hidden = true;
   }
   if (mode !== 'complete') {
@@ -433,6 +611,16 @@ function getNickname() {
   return val;
 }
 
+function getTeamName(fallbackNick) {
+  const raw = el.teamNameInput ? el.teamNameInput.value : '';
+  try {
+    localStorage.setItem('rotp_teamname', raw.trim());
+  } catch {
+    // ignore
+  }
+  return sanitizeTeamName(raw, fallbackNick);
+}
+
 function formatDirsKo(dirs) {
   if (!dirs || dirs.length === 0) return '대기';
   if (dirs.length === 4) return '4방향 전체';
@@ -447,6 +635,7 @@ function syncRosterDerivedState() {
 }
 
 function renderWaitingLobby() {
+  el.lobbyTeamName.textContent = state.teamName || '순례자 팀';
   el.lobbyRoomCode.textContent = state.roomCode || '----';
   const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(state.roomCode || '')}`;
   el.roomQrBox.innerHTML = renderQrSvg(inviteUrl);
@@ -487,8 +676,12 @@ function renderWaitingLobby() {
 
     const right = document.createElement('div');
     right.className = 'slot-arrows';
-    const dirs = p ? p.effectiveDirs : getAssignedDirections(previewCount, 'STAGE_1_1', s);
+    const previewSlotDirs = state.previewDirsBySlot?.[s];
+    const dirs = p
+      ? p.assignedDirs || previewSlotDirs || []
+      : previewSlotDirs || getAssignedDirections(previewCount, 'STAGE_1_1', s, state.roleSeed);
     for (const dir of dirs) {
+      if (!DIR_META[dir]) continue;
       const chip = document.createElement('span');
       chip.className = 'arrow-chip';
       chip.textContent = `${DIR_META[dir].arrow} ${DIR_META[dir].shortKo}`;
@@ -572,35 +765,96 @@ function updateMyRoleAndControls() {
     !state.activePromptId &&
     !showcaseHold;
   const cutsceneLocked = isArcadeCutsceneLocked();
+  const isKneeling = isArcadePlayable && (state.prodigal?.guiltKneelMs || 0) > 0;
 
   el.myRoleSummary.textContent = cutsceneLocked
     ? '연출 진행 중'
-    : `내 방향: ${formatDirsKo(state.effectiveDirs)}`;
+    : isKneeling
+      ? '방향키 연타 회복!'
+      : `내 방향: ${formatDirsKo(state.effectiveDirs)}`;
   el.teamOnlinePill.textContent = `${state.connectedCount}명 연결`;
 
   const showPad = isArcadePlayable || cutsceneLocked;
   el.touchPadContainer.hidden = !showPad;
   el.touchPadContainer.classList.toggle('is-cutscene-locked', cutsceneLocked);
+  controls.setKneelMash(isKneeling);
   el.syncPromptPanel.hidden = Boolean(showPad || (!state.activePromptId && !showcaseHold));
 
   if (!isArcadePlayable) {
     state.activeDirs = { UP: false, DOWN: false, LEFT: false, RIGHT: false };
-    updateCompassLeds();
+    state.slotInputs = state.players.map(() => 0);
   }
 
   controls.configure({
     assignedDirs: state.assignedDirs,
     effectiveDirs: state.effectiveDirs,
     enabled: isArcadePlayable,
+    isDashboardMode: state.isDashboardMode,
   });
 
+  updateCompassAndTeammateStrip();
   updateStageBriefingOverlay();
 }
 
-function updateCompassLeds() {
+function updateCompassAndTeammateStrip() {
+  const tugX = Boolean(state.prodigal?.tugOfWar?.x);
+  const tugY = Boolean(state.prodigal?.tugOfWar?.y);
+
   for (const led of el.compassLeds) {
     const dir = led.dataset.compass;
-    led.classList.toggle('is-lit', Boolean(state.activeDirs[dir]));
+    const isLit = Boolean(state.activeDirs[dir]);
+    const isConflict =
+      (tugX && (dir === 'LEFT' || dir === 'RIGHT')) ||
+      (tugY && (dir === 'UP' || dir === 'DOWN'));
+    led.classList.toggle('is-lit', isLit && !isConflict);
+    led.classList.toggle('is-tug-conflict', isConflict);
+  }
+
+  if (!el.teammateInputStrip) return;
+  el.teammateInputStrip.innerHTML = '';
+
+  const players =
+    state.players.length > 0
+      ? state.players
+      : [{ slotIndex: 0, nickname: '나', connected: true, effectiveDirs: state.effectiveDirs }];
+
+  el.teammateInputStrip.dataset.playerCount = String(players.length);
+  const isCompactPhoneMany =
+    detectLayoutTier(state.isDashboardMode) === 'PHONE_PORTRAIT' && players.length >= 3;
+
+  for (const p of players) {
+    const mask = state.slotInputs[p.slotIndex] || 0;
+    const decoded = decodeDirsBitmask(mask);
+    const pressedList = DIRS.filter((d) => decoded[d]);
+    const isConflict =
+      (tugX && (decoded.LEFT || decoded.RIGHT)) ||
+      (tugY && (decoded.UP || decoded.DOWN));
+
+    const badge = document.createElement('div');
+    badge.className = `teammate-badge${p.slotIndex === state.slotIndex ? ' is-me' : ''}${
+      pressedList.length > 0 ? ' is-pressing' : ''
+    }${isConflict ? ' is-conflict' : ''}`;
+    badge.dataset.slot = String(p.slotIndex);
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'teammate-badge-name';
+    nameSpan.textContent = `P${p.slotIndex + 1} ${p.nickname}`;
+
+    const keysSpan = document.createElement('span');
+    keysSpan.className = 'teammate-badge-keys';
+    if (!p.connected) {
+      keysSpan.textContent = '끊김';
+    } else if (pressedList.length > 0) {
+      keysSpan.textContent = isCompactPhoneMany
+        ? pressedList.map((d) => DIR_META[d].arrow).join('')
+        : pressedList.map((d) => `${DIR_META[d].arrow}${DIR_META[d].ko}`).join('·');
+    } else {
+      const assigned = (p.effectiveDirs || []).map((d) => DIR_META[d]?.arrow || '').join('');
+      keysSpan.textContent = assigned || '-';
+    }
+
+    badge.append(nameSpan, keysSpan);
+    el.teammateInputStrip.appendChild(badge);
   }
 }
 
@@ -628,10 +882,13 @@ function computeDistanceProgressPct() {
 
 function updateTopHud(nowMs = performance.now()) {
   el.hudRoomBadge.textContent = state.roomCode || '----';
+  if (el.hudTeamBadge) {
+    el.hudTeamBadge.textContent = state.teamName || '순례자 팀';
+  }
   const meta = STAGE_META[state.stage] || STAGE_META.PROLOGUE;
   el.hudStageTitle.textContent = meta.title;
 
-  el.hudMeterFill.classList.remove('is-danger', 'is-olive');
+  el.hudMeterFill.classList.remove('is-danger', 'is-olive', 'is-violet');
   el.hudSecondaryStat.classList.remove('is-warn');
   el.hudPrimaryStat.classList.remove('is-debt-flash', 'is-wealth-pulse');
   el.hudMeterWrap.hidden = false;
@@ -665,7 +922,7 @@ function updateTopHud(nowMs = performance.now()) {
       el.hudStatLabel.textContent = `부채 -₩ ${Math.abs(rawWealth).toLocaleString('ko-KR')}`;
       el.hudMeterWrap.hidden = true;
     }
-    el.hudSecondaryStat.textContent = `유혹 ${state.stats.temptationHits || 0}회`;
+    el.hudSecondaryStat.textContent = `충돌 ${state.stats.hazardHits ?? state.stats.temptationHits ?? 0}회`;
     return;
   }
 
@@ -676,7 +933,7 @@ function updateTopHud(nowMs = performance.now()) {
     el.hudStatLabel.textContent = `허기 ${hunger}%`;
     el.hudMeterFill.style.width = `${hunger}%`;
     el.hudMeterFill.classList.add(hunger <= 30 ? 'is-danger' : 'is-olive');
-    el.hudSecondaryStat.textContent = `속도 ${speedPct}%`;
+    el.hudSecondaryStat.textContent = state.prodigal.hidden ? '건초 은신' : `속도 ${speedPct}%`;
     return;
   }
 
@@ -704,18 +961,32 @@ function updateTopHud(nowMs = performance.now()) {
   }
 
   if (state.stage.startsWith('STAGE_4')) {
+    if (state.phase === 'PLAYING' || state.phase === 'STAGE_BRIEFING') {
+      setHudIcon(UI_ICONS.lantern, 0);
+      const guilt = Math.round(state.stats.guilt ?? 0);
+      el.hudStatLabel.textContent = `죄책감 ${guilt}%`;
+      el.hudMeterFill.style.width = `${Math.max(4, guilt)}%`;
+      el.hudMeterFill.classList.add(guilt >= 72 ? 'is-danger' : 'is-violet');
+      if ((state.prodigal.guiltKneelMs || 0) > 0) {
+        el.hudSecondaryStat.textContent = '[연타 회복!]';
+        el.hudSecondaryStat.classList.add('is-warn');
+      } else {
+        el.hudSecondaryStat.textContent = `진행 ${computeDistanceProgressPct()}%`;
+      }
+      return;
+    }
+
     setHudIcon(UI_ICONS.ring, 0);
-    const progress = state.phase === 'RESTORATION_CUTSCENE' ? 100 : computeDistanceProgressPct();
     el.hudStatLabel.textContent =
       state.phase === 'RESTORATION_CUTSCENE'
         ? '아버지의 품 회복!'
         : state.phase === 'FATHER_RESCUE'
-          ? '달려오시는 아버지!'
-          : state.phase === 'ENCIRCLEMENT_STUN'
-            ? '정죄의 포위망!'
-            : '아버지 집까지';
-    el.hudMeterFill.style.width = `${progress}%`;
-    el.hudSecondaryStat.textContent = `${progress}%`;
+          ? state.dawnWaveProgress !== undefined
+            ? '새벽 노을 포옹!'
+            : '은혜의 황금 빛길!'
+          : '정죄의 포위망!';
+    el.hudMeterFill.style.width = state.phase === 'RESTORATION_CUTSCENE' ? '100%' : '92%';
+    el.hudSecondaryStat.textContent = state.phase === 'ENCIRCLEMENT_STUN' ? '어둠 포위' : '구원';
     return;
   }
 
@@ -734,7 +1005,7 @@ function renderSyncPromptDock() {
     el.touchPadContainer.hidden = true;
     el.syncPromptPanel.hidden = false;
     el.syncPromptPanel.classList.add('is-showcase-hold');
-    el.syncPromptHint.textContent = '✦ 아버지의 유산 ₩ 100,000,000 수령 중… ✦';
+    el.syncPromptHint.textContent = '[유산 수령] 아버지의 유산 ₩ 100,000,000 수령 중…';
     el.syncCountBadge.hidden = true;
     el.syncSlotChecks.innerHTML = '';
     el.btnSyncConfirm.hidden = true;
@@ -777,25 +1048,23 @@ function renderSyncPromptDock() {
     const pill = document.createElement('span');
     const ready = state.confirmedSlots.includes(p.slotIndex);
     pill.className = `sync-slot-pill${ready ? ' is-ready' : ''}`;
-    pill.textContent = `P${p.slotIndex + 1} ${p.nickname} ${ready ? '✓' : '…'}`;
+    pill.textContent = `P${p.slotIndex + 1} ${p.nickname} ${ready ? '[준비]' : '[대기]'}`;
     el.syncSlotChecks.appendChild(pill);
   }
 
   el.btnSyncConfirm.classList.toggle('is-confirmed', iConfirmed);
   el.btnSyncConfirm.textContent = iConfirmed
-    ? `✓ 준비 완료 (${confirmedCount}/${state.requiredCount}) — 조원 대기 중`
+    ? `[준비 완료] (${confirmedCount}/${state.requiredCount}) — 조원 대기 중`
     : meta.button;
 }
 
-function setNarrativeAndBubble(speaker, text, durationMs = 0, worldAnchor = null) {
+function setNarrativeAndBubble(speaker, text, durationMs = 0, worldAnchor = null, eventKey = '') {
   clearTimeout(state.narrativeClearTimer);
-  el.narrativeSpeaker.textContent = SPEAKER_LABELS_KO[speaker] || '안내';
+  const labelKo = resolveSpeakerLabelKo(speaker, eventKey);
+  el.narrativeSpeaker.textContent = labelKo;
   el.narrativeText.textContent = text;
   state.narrativeHoldUntilMs = durationMs > 0 ? performance.now() + durationMs : 0;
 
-  // Create viewport-clamped in-world speech bubble for embodied world characters
-  // (suppress during ENCIRCLEMENT_STUN / FATHER_RESCUE so the 40-shadow ring & Father sprint stay 100% clear;
-  //  updateWorldBubblePosition also hides while STAGE_BRIEFING is still open so stage-start bubbles never get lost!)
   if (
     ARCADE_STAGES.includes(state.stage) &&
     state.phase !== 'ENCIRCLEMENT_STUN' &&
@@ -803,16 +1072,19 @@ function setNarrativeAndBubble(speaker, text, durationMs = 0, worldAnchor = null
     speaker !== 'SYSTEM' &&
     speaker !== 'NARRATOR'
   ) {
-    const ttl = durationMs > 0 ? durationMs : 3500;
+    // Keep PLAYING barks brisk (<= 2100ms) so map hazards stay unobstructed; climax cutscenes keep full duration
+    const rawTtl = durationMs > 0 ? durationMs : 3000;
+    const ttl = state.phase === 'PLAYING' ? Math.min(rawTtl, 2100) : rawTtl;
     state.activeBubble = {
       speaker,
+      labelKo,
       text,
       worldX: worldAnchor?.x ?? null,
       worldY: worldAnchor?.y ?? null,
       expiresAtMs: durationMs === 0 ? Infinity : performance.now() + ttl,
     };
     el.worldBubble.dataset.speaker = speaker;
-    el.bubbleSpeaker.textContent = SPEAKER_LABELS_KO[speaker] || '대사';
+    el.bubbleSpeaker.textContent = labelKo;
     el.bubbleText.textContent = text;
   } else {
     state.activeBubble = null;
@@ -867,11 +1139,56 @@ function updateGuiltTagsDom() {
   }
 }
 
+const popupPillPool = [];
+function updateWorldPopupsDom() {
+  if (!el.worldPopupsLayer) return;
+  const pops = worldRenderer.activePopups || [];
+  if (
+    pops.length === 0 ||
+    !ARCADE_STAGES.includes(state.stage) ||
+    state.phase === 'STAGE_BRIEFING'
+  ) {
+    el.worldPopupsLayer.hidden = true;
+    return;
+  }
+
+  el.worldPopupsLayer.hidden = false;
+  while (popupPillPool.length < pops.length) {
+    const span = document.createElement('span');
+    span.className = 'world-popup-pill';
+    el.worldPopupsLayer.appendChild(span);
+    popupPillPool.push(span);
+  }
+
+  for (let i = 0; i < popupPillPool.length; i += 1) {
+    const pill = popupPillPool[i];
+    if (i >= pops.length) {
+      pill.hidden = true;
+      continue;
+    }
+    const p = pops[i];
+    pill.hidden = false;
+    pill.dataset.tone = p.tone || 'gold';
+    if (pill.textContent !== p.text) {
+      pill.textContent = p.text;
+    }
+    pill.style.left = `${(p.nx * 100).toFixed(2)}%`;
+    pill.style.top = `${(p.ny * 100).toFixed(2)}%`;
+    pill.style.opacity = String(p.alpha.toFixed(2));
+  }
+}
+
 function updateWorldBubblePosition(nowMs) {
   const b = state.activeBubble;
+  // On TABLET_LANDSCAPE during PLAYING, #narrative-dock sits directly beside the canvas in the right column,
+  // so suppress duplicate in-world speech bubble to keep switches, gates & vision cones 100% unobstructed!
+  const suppressLandscapePlayingEcho =
+    state.phase === 'PLAYING' && detectLayoutTier(state.isDashboardMode) === 'TABLET_LANDSCAPE';
+
   if (
     !b ||
     nowMs > b.expiresAtMs ||
+    suppressLandscapePlayingEcho ||
     !ARCADE_STAGES.includes(state.stage) ||
     state.phase === 'STAGE_BRIEFING' ||
     state.phase === 'ENCIRCLEMENT_STUN' ||
@@ -906,8 +1223,6 @@ function updateWorldBubblePosition(nowMs) {
   let left;
   let top;
 
-  // Place bubble BELOW prodigal during PLAYING and northern climax scenes so Throne,
-  // waving Mirage Father, and Banquet Table stay clear!
   const placeBelowProdigal =
     (b.speaker === 'PRODIGAL' && state.phase === 'PLAYING') ||
     state.phase === 'BANKRUPTCY_CLIMAX' ||
@@ -949,10 +1264,15 @@ function triggerSyncConfirm() {
 }
 
 function renderFrame(nowMs) {
+  if (!state.isDashboardMode) {
+    controls.pollGamepad();
+  }
+
   if (!el.screenGame.hidden) {
     if (state.stage === 'PROLOGUE' || state.stage === 'EPILOGUE') {
       el.worldBubble.hidden = true;
       el.guiltTagsLayer.hidden = true;
+      if (el.worldPopupsLayer) el.worldPopupsLayer.hidden = true;
       el.stageBriefingOverlay.hidden = true;
       const ctx = el.canvas.getContext('2d');
       comicPlayer.render(
@@ -971,7 +1291,11 @@ function renderFrame(nowMs) {
     } else if (ARCADE_STAGES.includes(state.stage)) {
       worldRenderer.render(state, nowMs);
       updateGuiltTagsDom();
+      updateWorldPopupsDom();
       updateWorldBubblePosition(nowMs);
+      if (state.stage.startsWith('STAGE_4') && state.phase === 'PLAYING') {
+        audio.tickGuiltHeartbeat(state.stats.guilt || 0, nowMs);
+      }
     }
   } else if (!el.screenComplete.hidden) {
     renderEndingStarSky(nowMs);
@@ -983,15 +1307,32 @@ function renderFrame(nowMs) {
 // Network Event Wiring
 // ============================================================================
 
+net.on('connection_state', ({ connected }) => {
+  leaderboardUi.setDashboardConnectionState(connected);
+});
+
+net.on('dashboard_reconnected', () => {
+  leaderboardUi.fetchLatest();
+});
+
+net.on(S2C_TYPES.LEADERBOARD_UPDATE, (msg) => {
+  leaderboardUi.updateData(msg);
+  syncDebugState();
+});
+
 net.on(S2C_TYPES.ROOM_JOINED, (msg) => {
   state.playerId = msg.playerId;
   state.roomCode = msg.roomCode;
+  state.teamName = msg.teamName || state.teamName || '순례자 팀';
+  state.roleSeed = msg.roleSeed ?? state.roleSeed;
+  state.previewDirsBySlot = msg.previewDirsBySlot || {};
   state.roomState = msg.roomState;
   state.slotIndex = msg.slotIndex;
   state.hostSlot = msg.hostSlot;
   state.solo = Boolean(msg.solo);
   state.stage = msg.stage;
   state.players = msg.players || [];
+  leaderboardUi.setHighlightRoomCode(state.roomCode);
   syncRosterDerivedState();
 
   if (state.roomState === 'LOBBY') {
@@ -1001,6 +1342,7 @@ net.on(S2C_TYPES.ROOM_JOINED, (msg) => {
         debugStage: state.pendingDebugStage,
         windSeed: state.pendingWindSeed,
         skipBriefing: state.pendingSkipBriefing,
+        roleSeed: state.pendingRoleSeed,
       });
     } else {
       setScreen('waiting');
@@ -1018,6 +1360,9 @@ net.on(S2C_TYPES.ROOM_JOINED, (msg) => {
 
 net.on(S2C_TYPES.ROOM_ROSTER, (msg) => {
   state.roomCode = msg.roomCode;
+  state.teamName = msg.teamName || state.teamName;
+  state.roleSeed = msg.roleSeed ?? state.roleSeed;
+  state.previewDirsBySlot = msg.previewDirsBySlot || state.previewDirsBySlot;
   state.roomState = msg.roomState;
   state.hostSlot = msg.hostSlot;
   state.solo = Boolean(msg.solo);
@@ -1078,9 +1423,14 @@ net.on(S2C_TYPES.STAGE_INIT, (msg) => {
   state.stage = msg.stage;
   state.phase = msg.phase;
   state.roomState = 'PLAYING';
+  if (msg.teamName) state.teamName = msg.teamName;
+  if (msg.roleSeed !== undefined) state.roleSeed = msg.roleSeed;
   state.briefing = msg.briefing || STAGE_BRIEFINGS[msg.stage] || null;
   state.stats = { ...(msg.initialStats || state.stats || {}) };
   state.comicState = null;
+  state.hordeShadows = [];
+  state.gracePath = null;
+  state.dawnWaveProgress = undefined;
   state.confirmedSlots = msg.confirmedSlots || [];
   state.requiredCount = msg.requiredCount || 1;
   state.activePromptId =
@@ -1098,7 +1448,7 @@ net.on(S2C_TYPES.STAGE_INIT, (msg) => {
   if (msg.phase === 'STAGE_BRIEFING') {
     el.narrativeSpeaker.textContent = '안내';
     el.narrativeText.textContent =
-      '장마다 담당 방향이 순환됩니다! 모든 조원이 [목표 확인 · 출발하기]를 누르면 시작합니다.';
+      '장마다 무작위로 담당 방향이 바뀝니다! 모든 조원이 [목표 확인 · 출발하기]를 누르면 시작합니다.';
   } else if (performance.now() >= state.narrativeHoldUntilMs) {
     setNarrativeAndBubble('SYSTEM', (STAGE_META[msg.stage]?.subtitle || '').replace(/\n/g, ' '), 0, null);
   }
@@ -1113,17 +1463,31 @@ net.on(S2C_TYPES.STAGE_INIT, (msg) => {
 net.on(S2C_TYPES.STATE_SNAPSHOT, (msg) => {
   const prevPhase = state.phase;
   const prevBeat = state.climaxBeat;
+  const wasKneeling = (state.prodigal?.guiltKneelMs || 0) > 0;
+
   state.lastTick = msg.tick;
   state.stage = msg.stage;
   state.phase = msg.phase;
   state.prodigal = msg.prodigal;
   state.waypoint = msg.objectiveWaypoint || msg.waypoint || null;
-  state.activeDirs = msg.activeDirs;
+  state.activeDirs = msg.activeDirs || { UP: false, DOWN: false, LEFT: false, RIGHT: false };
+  state.slotInputs = Array.isArray(msg.slotInputs) ? msg.slotInputs : [];
   state.stats = msg.stats || {};
   state.entities = msg.entities || [];
+  state.hordeShadows = Array.isArray(msg.hordeShadows) ? msg.hordeShadows : [];
+  state.gracePath = msg.gracePath || null;
+  state.dawnWaveProgress = msg.dawnWaveProgress;
   state.shockwaves = msg.shockwaves || (msg.shockwave ? [msg.shockwave] : []);
   state.shockwave = msg.shockwave || state.shockwaves[0] || null;
   state.climaxBeat = msg.climaxBeat || 0;
+
+  const isNowKneeling = (state.prodigal?.guiltKneelMs || 0) > 0;
+  if (wasKneeling !== isNowKneeling) {
+    controls.setKneelMash(state.phase === 'PLAYING' && isNowKneeling);
+    el.myRoleSummary.textContent = isNowKneeling
+      ? '방향키 연타 회복!'
+      : `내 방향: ${formatDirsKo(state.effectiveDirs)}`;
+  }
 
   if (msg.promptId) {
     state.activePromptId = msg.promptId;
@@ -1139,7 +1503,7 @@ net.on(S2C_TYPES.STATE_SNAPSHOT, (msg) => {
     syncBgmToState();
   }
 
-  updateCompassLeds();
+  updateCompassAndTeammateStrip();
   updateTopHud();
   syncDebugState();
 });
@@ -1149,8 +1513,6 @@ net.on(S2C_TYPES.NARRATIVE_EVENT, (msg) => {
   if (msg.eventKey === 's3_wind_warn') {
     audio.playSfx('wind_warn');
   }
-  // Immediately transition STAGE_BRIEFING -> PLAYING when the stage-start line arrives
-  // (before the next STATE_SNAPSHOT tick) so opening character world bubbles always pop cleanly!
   if (
     typeof msg.eventKey === 'string' &&
     /^s[1-4]_[12]_start$/.test(msg.eventKey) &&
@@ -1165,7 +1527,8 @@ net.on(S2C_TYPES.NARRATIVE_EVENT, (msg) => {
     msg.speaker,
     msg.text,
     msg.durationMs ?? 0,
-    typeof msg.x === 'number' && typeof msg.y === 'number' ? { x: msg.x, y: msg.y } : null
+    typeof msg.x === 'number' && typeof msg.y === 'number' ? { x: msg.x, y: msg.y } : null,
+    msg.eventKey || ''
   );
   if (msg.promptId) {
     state.activePromptId = msg.promptId;
@@ -1186,6 +1549,7 @@ net.on(S2C_TYPES.FX_EVENT, (msg) => {
   worldRenderer.triggerFx(msg, state.prodigal);
 
   const sfxMap = {
+    [FX_EVENTS.TUG_OF_WAR]: 'tug_of_war',
     [FX_EVENTS.COIN_LEECH]: 'coin_leech',
     [FX_EVENTS.DEBT_HIT]: 'debt_hit',
     [FX_EVENTS.BANKRUPT]: 'bankrupt',
@@ -1195,13 +1559,25 @@ net.on(S2C_TYPES.FX_EVENT, (msg) => {
     [FX_EVENTS.CAROB_EAT]: 'carob_eat',
     [FX_EVENTS.CHECKPOINT_RESET]: 'checkpoint_reset',
     [FX_EVENTS.SWITCH_OPEN]: 'switch_open',
+    [FX_EVENTS.TIMED_SWITCH_OPEN]: 'timed_switch_open',
+    [FX_EVENTS.TIMED_GATE_CLOSE]: 'timed_gate_close',
+    [FX_EVENTS.SLIP_SLIDE]: 'slip_slide',
+    [FX_EVENTS.STEALTH_ALERT]: 'stealth_alert',
+    [FX_EVENTS.BARREL_HIT]: 'barrel_hit',
     [FX_EVENTS.TRAP_ALERT]: 'trap_alert',
-    [FX_EVENTS.THORN_PRICK]: 'thorn_prick',
+    [FX_EVENTS.CACTUS_BOUNCE]: 'cactus_bounce',
+    THORN_PRICK: 'thorn_prick',
+    [FX_EVENTS.WHIRLWIND_TELEPORT]: 'whirlwind_teleport',
     [FX_EVENTS.MIRAGE_FADE]: 'mirage_fade',
     [FX_EVENTS.SHADOW_HIT]: 'shadow_hit',
+    [FX_EVENTS.GUILT_ECHO_HIT]: 'guilt_echo_hit',
+    [FX_EVENTS.GUILT_OVERWHELM]: 'guilt_overwhelm',
+    [FX_EVENTS.LANTERN_PURIFY]: 'lantern_purify',
     [FX_EVENTS.GATE_LIGHT_BURST]: 'gate_light_burst',
+    [FX_EVENTS.GRACE_PATH_CLEAVE]: 'grace_path_cleave',
     [FX_EVENTS.FATHER_RESCUE]: 'father_rescue',
-    [FX_EVENTS.TRIPLE_SHOCKWAVE]: 'triple_shockwave',
+    [FX_EVENTS.DAWN_EMBRACE]: 'dawn_embrace',
+    TRIPLE_SHOCKWAVE: 'triple_shockwave',
     [FX_EVENTS.RESTORE_ROBE]: 'restore_robe',
   };
   if (sfxMap[msg.fx]) {
@@ -1210,11 +1586,15 @@ net.on(S2C_TYPES.FX_EVENT, (msg) => {
   syncBgmToState();
 });
 
-net.on(S2C_TYPES.GAME_COMPLETE, () => {
+net.on(S2C_TYPES.GAME_COMPLETE, (msg) => {
   state.stage = 'COMPLETE';
   state.roomState = 'COMPLETE';
   state.activePromptId = null;
   state.activeBubble = null;
+  state.completionSummary = msg?.summary || null;
+  if (msg?.summary?.teamName) {
+    state.teamName = msg.summary.teamName;
+  }
   controls.releaseAll();
   enterStarryEnding();
 });
@@ -1258,11 +1638,31 @@ el.btnMuteToggle.addEventListener('click', () => {
   syncDebugState();
 });
 
+el.btnOpenLeaderboard?.addEventListener('click', () => {
+  audio.playSfx('ui_tap');
+  leaderboardUi.openModal();
+});
+
+el.btnWaitLeaderboard?.addEventListener('click', () => {
+  audio.playSfx('ui_tap');
+  leaderboardUi.openModal();
+});
+
+el.btnEndingLeaderboard?.addEventListener('click', () => {
+  if (el.btnEndingLeaderboard.disabled) return;
+  audio.playSfx('ui_tap');
+  leaderboardUi.openModal();
+});
+
 el.btnCreateCoop.addEventListener('click', () => {
   audio.playSfx('ui_tap');
   state.autoStartSoloPending = false;
+  const nickname = getNickname();
+  const teamName = getTeamName(nickname);
   net.createRoom({
-    nickname: getNickname(),
+    nickname,
+    teamName,
+    roleSeed: state.pendingRoleSeed,
     solo: false,
     debugStage: state.pendingDebugStage,
     windSeed: state.pendingWindSeed,
@@ -1273,8 +1673,12 @@ el.btnCreateCoop.addEventListener('click', () => {
 el.btnStartSolo.addEventListener('click', () => {
   audio.playSfx('ui_tap');
   state.autoStartSoloPending = true;
+  const nickname = getNickname();
+  const teamName = getTeamName(nickname);
   net.createRoom({
-    nickname: getNickname(),
+    nickname,
+    teamName,
+    roleSeed: state.pendingRoleSeed,
     solo: true,
     debugStage: state.pendingDebugStage,
     windSeed: state.pendingWindSeed,
@@ -1303,6 +1707,7 @@ el.btnStartGame.addEventListener('click', () => {
     debugStage: state.pendingDebugStage,
     windSeed: state.pendingWindSeed,
     skipBriefing: state.pendingSkipBriefing,
+    roleSeed: state.pendingRoleSeed,
   });
 });
 
@@ -1319,19 +1724,24 @@ el.btnCopyInvite.addEventListener('click', async () => {
 
 function handleExplicitLeaveToEntry() {
   audio.playSfx('ui_tap');
+  leaderboardUi.closeModal();
   net.leaveRoom();
   clearEndingTimers();
   state.roomCode = null;
+  state.teamName = '';
   state.roomState = 'LOBBY';
   state.stage = 'PROLOGUE';
   state.phase = 'STAGE_BRIEFING';
   state.endingPhase = null;
+  state.completionSummary = null;
   state.activePromptId = null;
   state.activeBubble = null;
   state.players = [];
+  state.slotInputs = [];
   state.assignedDirs = [];
   state.effectiveDirs = [];
   state.connectedCount = 0;
+  leaderboardUi.setHighlightRoomCode(null);
   configureInviteEntryUi('');
   setScreen('entry');
   syncDebugState();
@@ -1350,20 +1760,47 @@ el.btnSyncConfirm.addEventListener('click', () => {
   try {
     const savedName = localStorage.getItem('rotp_nickname');
     if (savedName) el.nicknameInput.value = savedName;
+    const savedTeam = localStorage.getItem('rotp_teamname');
+    if (savedTeam && el.teamNameInput) el.teamNameInput.value = savedTeam;
   } catch {
     // ignore
   }
 
   const params = new URLSearchParams(window.location.search);
+  const queryDashboard =
+    params.get('dashboard') === '1' ||
+    params.get('dashboard') === 'true' ||
+    window.location.pathname === '/dashboard';
   const queryRoom = normalizeRoomCode(params.get('room') || '');
   const querySolo = params.get('solo') === '1' || params.get('solo') === 'true';
+  const queryTeamName = params.get('teamName') || '';
   const queryDebugStage = params.get('debugStage') || undefined;
   const queryWindSeed = params.has('windSeed') ? Number(params.get('windSeed')) : undefined;
+  const queryRoleSeed = params.has('roleSeed') ? Number(params.get('roleSeed')) : undefined;
   const querySkipBriefing = params.get('skipBriefing') === '1' || params.get('skipBriefing') === 'true';
 
+  if (queryTeamName && el.teamNameInput) {
+    el.teamNameInput.value = queryTeamName;
+  }
+
+  state.isDashboardMode = Boolean(queryDashboard);
   state.pendingDebugStage = queryDebugStage;
   state.pendingWindSeed = queryWindSeed;
+  state.pendingRoleSeed = queryRoleSeed;
   state.pendingSkipBriefing = querySkipBriefing;
+
+  if (state.isDashboardMode) {
+    net.dashboardMode = true;
+    setScreen('dashboard');
+    leaderboardUi.fetchLatest();
+    syncDebugState();
+    net.connect({
+      onOpen: () => {
+        net.subscribeDashboard(true);
+      },
+    });
+    return;
+  }
 
   if (queryRoom.length === 4) {
     el.roomCodeInput.value = queryRoom;
@@ -1376,6 +1813,8 @@ el.btnSyncConfirm.addEventListener('click', () => {
     configureInviteEntryUi('');
   }
 
+  leaderboardUi.fetchLatest();
+  syncLayoutAndGamepadUi();
   syncDebugState();
   requestAnimationFrame(renderFrame);
 
@@ -1384,8 +1823,11 @@ el.btnSyncConfirm.addEventListener('click', () => {
       if (querySolo) {
         net.clearStoredSession();
         state.autoStartSoloPending = params.get('lobby') !== '1';
+        const nickname = getNickname();
         net.createRoom({
-          nickname: getNickname(),
+          nickname,
+          teamName: getTeamName(nickname),
+          roleSeed: queryRoleSeed,
           solo: true,
           debugStage: queryDebugStage,
           windSeed: queryWindSeed,

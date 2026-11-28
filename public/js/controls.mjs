@@ -1,8 +1,15 @@
 // public/js/controls.mjs
-// Multi-touch PointerEvent D-pad controller (keyed by pointerId) + Desktop keyboard support.
-// Strictly highlights ONLY the player's effective assigned directions and prevents stuck keys.
+// v3.1 Multi-touch PointerEvent D-pad (including center-hub/margin thumb roll-in)
+// + Adaptive iPad/Tablet Split Thumb Pads (#dpad-split-left / #dpad-split-right)
+// + Stage 4 Kneel Tap-Mash Affordance + Desktop Keyboard + Physical Gamepad API.
 
-import { DIRS, DIR_META } from '/shared/constants.mjs';
+import {
+  DIRS,
+  DIR_META,
+  PHYSICS,
+  SPLIT_PAD_ORDER,
+  computeSplitPadAssignment,
+} from '/shared/constants.mjs';
 
 const KEY_TO_DIR = Object.freeze({
   ArrowUp: 'UP',
@@ -15,29 +22,51 @@ const KEY_TO_DIR = Object.freeze({
   KeyD: 'RIGHT',
 });
 
+export function detectLayoutTier(isDashboardMode = false) {
+  if (isDashboardMode) return 'DASHBOARD';
+  if (typeof window === 'undefined' || !window.matchMedia) return 'PHONE_PORTRAIT';
+  if (window.matchMedia('(min-width: 900px) and (orientation: landscape)').matches) {
+    return 'TABLET_LANDSCAPE';
+  }
+  if (window.matchMedia('(min-width: 600px) and (orientation: portrait)').matches) {
+    return 'TABLET_PORTRAIT';
+  }
+  return 'PHONE_PORTRAIT';
+}
+
 export class TouchControls {
   /**
    * @param {object} opts
    * @param {HTMLElement} opts.padContainer
    * @param {(dirs: Record<string, boolean>, seq: number) => void} opts.onInputChange
-   * @param {() => void} opts.onConfirmAction
+   * @param {() => boolean} opts.onConfirmAction
+   * @param {() => void} [opts.onLayoutOrGamepadChange]
    */
-  constructor({ padContainer, onInputChange, onConfirmAction }) {
+  constructor({ padContainer, onInputChange, onConfirmAction, onLayoutOrGamepadChange }) {
     this.padContainer = padContainer;
     this.onInputChange = onInputChange;
     this.onConfirmAction = onConfirmAction;
+    this.onLayoutOrGamepadChange = onLayoutOrGamepadChange || (() => {});
 
-    /** @type {Map<number, string | null>} pointerId -> direction */
+    /** @type {Map<number, string | null>} pointerId -> direction (null while resting on center hub/margin) */
     this.activePointers = new Map();
     /** @type {Set<string>} keyboard directions */
     this.activeKeys = new Set();
+    /** @type {Record<string, boolean>} gamepad directions */
+    this.gamepadDirs = { UP: false, DOWN: false, LEFT: false, RIGHT: false };
+    this.gamepadConnected = false;
+    this.prevGamepadConfirmHeld = false;
 
     this.assignedDirs = [];
     this.effectiveDirs = [];
+    this.splitPadAssignment = { left: [], right: [] };
+    this.layoutTier = detectLayoutTier(false);
     this.enabled = false;
+    this.kneelMash = false;
     this.seq = 0;
 
     this.lastSentDirs = { UP: false, DOWN: false, LEFT: false, RIGHT: false };
+    /** @type {Map<string, HTMLElement[]>} dir -> button list (supports 1-key mirror pads) */
     this.buttonElements = new Map();
 
     this.bindEvents();
@@ -52,20 +81,23 @@ export class TouchControls {
       return this.effectiveDirs.includes(dir) ? dir : null;
     };
 
+    // Register pointer on ANY touch inside padContainer (center hub, diagonal gap, split pod margin, or button)
+    // so rolling a thumb onto an assigned direction engages seamlessly without lifting!
     this.padContainer.addEventListener('pointerdown', (e) => {
       if (!this.enabled) return;
-      const btn = e.target?.closest?.('[data-dir]');
-      if (!btn || !this.padContainer.contains(btn)) return;
       e.preventDefault();
-      const dir = btn.dataset.dir;
-      if (!this.effectiveDirs.includes(dir)) return;
-
       try {
-        btn.setPointerCapture(e.pointerId);
+        this.padContainer.setPointerCapture(e.pointerId);
       } catch {
         // Synthetic pointer events in headless tests may omit capture support
       }
-      this.activePointers.set(e.pointerId, dir);
+      const directBtn = e.target?.closest?.('[data-dir]');
+      const rawDir =
+        directBtn && this.padContainer.contains(directBtn)
+          ? directBtn.dataset.dir
+          : resolveDirFromPoint(e.clientX, e.clientY);
+      const initialDir = rawDir && this.effectiveDirs.includes(rawDir) ? rawDir : null;
+      this.activePointers.set(e.pointerId, initialDir);
       this.recomputeAndEmit();
     });
 
@@ -90,12 +122,12 @@ export class TouchControls {
     this.padContainer.addEventListener('lostpointercapture', handlePointerRelease);
     this.padContainer.addEventListener('contextmenu', (e) => e.preventDefault());
 
-    // Keyboard controls (Desktop testing & 1P preview)
+    // Keyboard controls (Desktop testing & 1P/2P preview)
     window.addEventListener('keydown', (e) => {
       const tag = document.activeElement?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || document.querySelector('dialog[open]')) return;
 
-      if (e.code === 'Space' || e.code === 'Enter') {
+      if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
         if (this.onConfirmAction && this.onConfirmAction()) {
           e.preventDefault();
         }
@@ -120,7 +152,27 @@ export class TouchControls {
       }
     });
 
-    // Stuck-key prevention on tab switch, mobile screen lock, or window blur (MASTER_PLAN.md §5.3 & §6.2)
+    const handleViewportChange = () => {
+      const nextTier = detectLayoutTier(false);
+      if (nextTier !== this.layoutTier) {
+        this.layoutTier = nextTier;
+        this.activePointers.clear();
+        this.renderPadButtons();
+        this.recomputeAndEmit();
+        this.onLayoutOrGamepadChange();
+      }
+    };
+    window.addEventListener('resize', handleViewportChange);
+
+    window.addEventListener('gamepadconnected', () => {
+      this.pollGamepad();
+      this.onLayoutOrGamepadChange();
+    });
+    window.addEventListener('gamepaddisconnected', () => {
+      this.pollGamepad();
+      this.onLayoutOrGamepadChange();
+    });
+
     window.addEventListener('blur', () => this.releaseAll());
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
@@ -129,19 +181,83 @@ export class TouchControls {
     });
   }
 
-  /**
-   * 플레이어 담당 방향 및 유효(위임 포함) 방향 갱신 후 맞춤형 아케이드 패드 렌더링
-   */
-  configure({ assignedDirs = [], effectiveDirs = [], enabled = true }) {
-    const prevKey = `${this.assignedDirs.join(',')}|${this.effectiveDirs.join(',')}`;
+  setKneelMash(isKneeling) {
+    const next = Boolean(isKneeling);
+    if (this.kneelMash === next) return;
+    this.kneelMash = next;
+    if (this.padContainer) {
+      this.padContainer.classList.toggle('is-kneel-mash', next);
+    }
+  }
+
+  pollGamepad() {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+      return;
+    }
+    let pads;
+    try {
+      pads = navigator.getGamepads();
+    } catch {
+      return;
+    }
+    if (!pads) return;
+
+    let anyConnected = false;
+    const gpDirs = { UP: false, DOWN: false, LEFT: false, RIGHT: false };
+    let confirmHeld = false;
+    const dz = PHYSICS.GAMEPAD_DEADZONE ?? 0.35;
+
+    for (const pad of pads) {
+      if (!pad || pad.connected === false) continue;
+      anyConnected = true;
+
+      const btns = pad.buttons || [];
+      const axes = pad.axes || [];
+
+      if (btns[12]?.pressed || (typeof axes[1] === 'number' && axes[1] <= -dz)) gpDirs.UP = true;
+      if (btns[13]?.pressed || (typeof axes[1] === 'number' && axes[1] >= dz)) gpDirs.DOWN = true;
+      if (btns[14]?.pressed || (typeof axes[0] === 'number' && axes[0] <= -dz)) gpDirs.LEFT = true;
+      if (btns[15]?.pressed || (typeof axes[0] === 'number' && axes[0] >= dz)) gpDirs.RIGHT = true;
+
+      if (btns[0]?.pressed || btns[9]?.pressed) {
+        confirmHeld = true;
+      }
+    }
+
+    const prevConnected = this.gamepadConnected;
+    this.gamepadConnected = anyConnected;
+
+    if (confirmHeld && !this.prevGamepadConfirmHeld && !document.querySelector('dialog[open]')) {
+      if (this.onConfirmAction) {
+        this.onConfirmAction();
+      }
+    }
+    this.prevGamepadConfirmHeld = confirmHeld;
+
+    const gpChanged = DIRS.some((d) => gpDirs[d] !== this.gamepadDirs[d]);
+    this.gamepadDirs = gpDirs;
+
+    if (gpChanged) {
+      this.recomputeAndEmit();
+    }
+    if (prevConnected !== anyConnected) {
+      this.onLayoutOrGamepadChange();
+    }
+  }
+
+  configure({ assignedDirs = [], effectiveDirs = [], enabled = true, isDashboardMode = false }) {
+    const nextTier = detectLayoutTier(isDashboardMode);
+    const prevKey = `${this.layoutTier}|${this.assignedDirs.join(',')}|${this.effectiveDirs.join(',')}`;
+
+    this.layoutTier = nextTier;
     this.assignedDirs = [...assignedDirs];
     this.effectiveDirs = [...effectiveDirs];
+    this.splitPadAssignment = computeSplitPadAssignment(this.effectiveDirs);
     this.enabled = Boolean(enabled);
 
-    // Prune any held direction no longer allowed
     for (const [pid, dir] of this.activePointers.entries()) {
       if (dir && !this.effectiveDirs.includes(dir)) {
-        this.activePointers.delete(pid);
+        this.activePointers.set(pid, null);
       }
     }
     for (const dir of [...this.activeKeys]) {
@@ -150,7 +266,7 @@ export class TouchControls {
       }
     }
 
-    const nextKey = `${this.assignedDirs.join(',')}|${this.effectiveDirs.join(',')}`;
+    const nextKey = `${this.layoutTier}|${this.assignedDirs.join(',')}|${this.effectiveDirs.join(',')}`;
     if (prevKey !== nextKey || this.buttonElements.size === 0) {
       this.renderPadButtons();
     }
@@ -171,10 +287,12 @@ export class TouchControls {
     const hadAny =
       this.activePointers.size > 0 ||
       this.activeKeys.size > 0 ||
+      DIRS.some((d) => this.gamepadDirs[d]) ||
       DIRS.some((d) => this.lastSentDirs[d]);
 
     this.activePointers.clear();
     this.activeKeys.clear();
+    this.gamepadDirs = { UP: false, DOWN: false, LEFT: false, RIGHT: false };
     this.updateButtonVisuals({ UP: false, DOWN: false, LEFT: false, RIGHT: false });
 
     if (hadAny) {
@@ -198,6 +316,11 @@ export class TouchControls {
           nextDirs[dir] = true;
         }
       }
+      for (const dir of DIRS) {
+        if (this.gamepadDirs[dir] && this.effectiveDirs.includes(dir)) {
+          nextDirs[dir] = true;
+        }
+      }
     }
 
     this.updateButtonVisuals(nextDirs);
@@ -211,17 +334,23 @@ export class TouchControls {
   }
 
   updateButtonVisuals(dirs) {
-    for (const [dir, btn] of this.buttonElements.entries()) {
-      btn.classList.toggle('is-pressed', Boolean(dirs[dir]));
+    for (const [dir, btnList] of this.buttonElements.entries()) {
+      const pressed = Boolean(dirs[dir]);
+      for (const btn of btnList) {
+        btn.classList.toggle('is-pressed', pressed);
+      }
     }
   }
 
   renderPadButtons() {
+    if (!this.padContainer) return;
     this.padContainer.innerHTML = '';
     this.buttonElements.clear();
 
     const count = this.effectiveDirs.length;
     this.padContainer.dataset.keyCount = String(count);
+    this.padContainer.dataset.layoutTier = this.layoutTier;
+    this.padContainer.classList.toggle('is-kneel-mash', this.kneelMash);
 
     if (count === 0) {
       const empty = document.createElement('div');
@@ -231,7 +360,38 @@ export class TouchControls {
       return;
     }
 
-    // 4-key cross D-pad layout (1P Solo or full fallback delegation)
+    if (this.layoutTier === 'TABLET_PORTRAIT') {
+      const split = computeSplitPadAssignment(this.effectiveDirs);
+      this.splitPadAssignment = split;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'split-pad-shell';
+
+      const leftPod = document.createElement('div');
+      leftPod.id = 'dpad-split-left';
+      leftPod.className = `split-pad-pod split-count-${split.left.length}`;
+      leftPod.setAttribute('aria-label', '좌측 엄지 방향 패드');
+      for (const dir of split.left) {
+        leftPod.appendChild(this.createDirButton(dir, { compact: false, mirrorHint: count === 1 }));
+      }
+
+      const centerBridge = document.createElement('div');
+      centerBridge.className = 'split-pad-bridge';
+      centerBridge.textContent = count === 1 ? '양손 동일 키' : '양손 엄지 분할';
+
+      const rightPod = document.createElement('div');
+      rightPod.id = 'dpad-split-right';
+      rightPod.className = `split-pad-pod split-count-${split.right.length}`;
+      rightPod.setAttribute('aria-label', '우측 엄지 방향 패드');
+      for (const dir of split.right) {
+        rightPod.appendChild(this.createDirButton(dir, { compact: false, mirrorHint: count === 1 }));
+      }
+
+      wrap.append(leftPod, centerBridge, rightPod);
+      this.padContainer.appendChild(wrap);
+      return;
+    }
+
     if (count === 4) {
       const grid = document.createElement('div');
       grid.className = 'dpad-cross-grid';
@@ -248,14 +408,11 @@ export class TouchControls {
       return;
     }
 
-    // 1, 2, or 3 assigned directions: Giant ergonomic thumb arcade buttons!
     const row = document.createElement('div');
     row.className = `arcade-btn-row arcade-count-${count}`;
 
-    // Canonical ergonomic left-to-right ordering so LEFT is always on left thumb and RIGHT on right thumb
-    const ergonomicOrder = ['LEFT', 'UP', 'DOWN', 'RIGHT'];
     const ordered = [...this.effectiveDirs].sort(
-      (a, b) => ergonomicOrder.indexOf(a) - ergonomicOrder.indexOf(b)
+      (a, b) => SPLIT_PAD_ORDER.indexOf(a) - SPLIT_PAD_ORDER.indexOf(b)
     );
 
     for (const dir of ordered) {
@@ -265,7 +422,7 @@ export class TouchControls {
     this.padContainer.appendChild(row);
   }
 
-  createDirButton(dir, { compact = false }) {
+  createDirButton(dir, { compact = false, mirrorHint = false } = {}) {
     const meta = DIR_META[dir];
     const isDelegated = !this.assignedDirs.includes(dir);
 
@@ -285,17 +442,28 @@ export class TouchControls {
     labelSpan.className = 'dir-btn-label';
     labelSpan.textContent = compact ? meta.shortKo : meta.ko;
 
-    btn.appendChild(arrowSpan);
-    btn.appendChild(labelSpan);
+    const kneelTag = document.createElement('span');
+    kneelTag.className = 'dir-btn-kneel-tag';
+    kneelTag.textContent = '연타!';
+
+    btn.append(arrowSpan, labelSpan, kneelTag);
 
     if (isDelegated && !compact) {
       const subSpan = document.createElement('span');
       subSpan.className = 'dir-btn-tag';
       subSpan.textContent = '위임됨';
       btn.appendChild(subSpan);
+    } else if (mirrorHint && !compact) {
+      const subSpan = document.createElement('span');
+      subSpan.className = 'dir-btn-tag is-mirror';
+      subSpan.textContent = '내 담당';
+      btn.appendChild(subSpan);
     }
 
-    this.buttonElements.set(dir, btn);
+    if (!this.buttonElements.has(dir)) {
+      this.buttonElements.set(dir, []);
+    }
+    this.buttonElements.get(dir).push(btn);
     return btn;
   }
 }

@@ -1,5 +1,6 @@
 // public/js/net.mjs
-// Client WebSocket transport, sessionStorage reconnect hydration, RTT ping, and leave_room cleanup.
+// v3.1 Client WebSocket transport, sessionStorage reconnect hydration, RTT ping,
+// teamName/roleSeed room creation, and isolated subscribe_dashboard support.
 
 import { C2S_TYPES, S2C_TYPES, normalizeRoomCode } from '/shared/protocol.mjs';
 
@@ -15,6 +16,7 @@ export class GameNet {
     this.reconnectTimer = null;
     this.reconnectAttempt = 0;
     this.intentionalLeave = false;
+    this.dashboardMode = false;
     this.pendingQueue = [];
   }
 
@@ -52,7 +54,7 @@ export class GameNet {
     return null;
   }
 
-  saveStoredSession({ roomCode, reconnectToken, nickname }) {
+  saveStoredSession({ roomCode, reconnectToken, nickname, teamName }) {
     try {
       if (!roomCode || !reconnectToken) return;
       sessionStorage.setItem(
@@ -61,6 +63,7 @@ export class GameNet {
           roomCode,
           reconnectToken,
           nickname: nickname || '',
+          teamName: teamName || '',
           savedAt: Date.now(),
         })
       );
@@ -83,7 +86,10 @@ export class GameNet {
   }
 
   connect({ onOpen } = {}) {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
       if (this.ws.readyState === WebSocket.OPEN && onOpen) onOpen();
       return;
     }
@@ -127,6 +133,7 @@ export class GameNet {
           roomCode: msg.roomCode,
           reconnectToken: msg.reconnectToken,
           nickname: msg.players?.find((p) => p.slotIndex === msg.slotIndex)?.nickname || '',
+          teamName: msg.teamName || '',
         });
       }
 
@@ -138,6 +145,20 @@ export class GameNet {
       this.connected = false;
       this.stopHeartbeat();
       this.emit('connection_state', { connected: false });
+
+      if (this.dashboardMode) {
+        const delay = Math.min(3000, 500 * Math.pow(1.6, this.reconnectAttempt));
+        this.reconnectAttempt += 1;
+        this.reconnectTimer = setTimeout(() => {
+          this.connect({
+            onOpen: () => {
+              this.subscribeDashboard(true);
+              this.emit('dashboard_reconnected', {});
+            },
+          });
+        }, delay);
+        return;
+      }
 
       const stored = this.loadStoredSession();
       if (!this.intentionalLeave && stored) {
@@ -188,10 +209,18 @@ export class GameNet {
     this.connect();
   }
 
-  createRoom({ nickname, solo = false, debugStage, windSeed, skipBriefing }) {
+  subscribeDashboard(subscribe = true) {
+    this.send(C2S_TYPES.SUBSCRIBE_DASHBOARD, { subscribe: Boolean(subscribe) });
+  }
+
+  createRoom({ nickname, teamName, roleSeed, solo = false, debugStage, windSeed, skipBriefing }) {
     this.intentionalLeave = false;
     this.clearStoredSession();
     const payload = { nickname, solo: Boolean(solo) };
+    if (teamName) payload.teamName = teamName;
+    if (roleSeed !== undefined && roleSeed !== null && Number.isFinite(Number(roleSeed))) {
+      payload.roleSeed = Number(roleSeed) >>> 0;
+    }
     if (debugStage) payload.debugStage = debugStage;
     if (windSeed !== undefined && windSeed !== null) payload.windSeed = Number(windSeed);
     if (skipBriefing) payload.skipBriefing = true;
@@ -206,11 +235,14 @@ export class GameNet {
     this.send(C2S_TYPES.JOIN_ROOM, payload);
   }
 
-  startGame({ debugStage, windSeed, skipBriefing } = {}) {
+  startGame({ debugStage, windSeed, skipBriefing, roleSeed } = {}) {
     const payload = {};
     if (debugStage) payload.debugStage = debugStage;
     if (windSeed !== undefined && windSeed !== null) payload.windSeed = Number(windSeed);
     if (skipBriefing !== undefined) payload.skipBriefing = Boolean(skipBriefing);
+    if (roleSeed !== undefined && roleSeed !== null && Number.isFinite(Number(roleSeed))) {
+      payload.roleSeed = Number(roleSeed) >>> 0;
+    }
     this.send(C2S_TYPES.START_GAME, payload);
   }
 

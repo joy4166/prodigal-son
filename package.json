@@ -6,7 +6,6 @@
   "type": "module",
   "scripts": {
     "start": "node server/index.mjs",
-    "tunnel": "node scripts/tunnel.mjs",
     "test": "node --test tests/room-and-roles.test.mjs tests/stage-mechanics.test.mjs",
     "test:e2e": "node --test tests/e2e-coop.test.mjs",
     "test:load": "node scripts/load-test-200p.mjs",
@@ -18,8 +17,10 @@
     "node": ">=22.0.0"
   },
   "dependencies": {
-    "playwright-core": "^1.58.2",
-    "pngjs": "^7.0.0",
     "ws": "^8.19.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.58.2",
+    "pngjs": "^7.0.0"
   }
 }

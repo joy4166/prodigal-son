@@ -106,6 +106,11 @@ export function createGameServer({ port = Number(process.env.PORT ?? 3000), host
     const pathname = decodeURIComponent(parsedUrl.pathname);
 
     if (pathname === '/healthz') {
+      if (method !== 'GET' && method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Method Not Allowed');
+        return;
+      }
       const metrics = roomManager.getHealthMetrics();
       const rssMB = Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10;
       const uptimeSec = Math.floor((Date.now() - bootTimeMs) / 1000);
@@ -122,7 +127,11 @@ export function createGameServer({ port = Number(process.env.PORT ?? 3000), host
         'Cache-Control': 'no-store',
         'Content-Length': Buffer.byteLength(body),
       });
-      res.end(body);
+      if (method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(body);
+      }
       return;
     }
 

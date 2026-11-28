@@ -108,25 +108,23 @@ npm.cmd run screenshots
 
 ### 플랫폼별 빠른 배포 설정
 
-#### A. Cloudflare Tunnel (추천 — 완전 0원, 슬립 없음, 10초 즉시 배포)
-별도 클라우드 가입·카드 등록 없이 현재 PC/노트북에서 서버와 공개 HTTPS(`wss://`) 주소를 한 번에 띄웁니다. 수련회 현장 방송실/진행자 노트북으로 150~200명 동시접속을 가장 안정적으로 운영할 수 있습니다.
+#### A. Render (Free) + UptimeRobot 상시 깨우기 (추천 — 0원, GitHub 3분 배포)
+루트에 포함된 `render.yaml` Blueprint 설정으로 클릭 몇 번 만에 배포할 수 있으며, 프로덕션 의존성을 `ws` 단독으로 경량화해 빌드와 메모리가 매우 가볍습니다.
 
-```powershell
-# 1) 최초 1회 cloudflared 설치 (Windows)
-winget install --id Cloudflare.cloudflared --accept-source-agreements --accept-package-agreements
+1. **Render 배포 (`https://dashboard.render.com`)**
+   - **New + → Blueprint** 선택 → GitHub 레포지토리(`joy4166/prodigal-son`) 연결 → `render.yaml` 자동 인식 후 **Apply** 클릭!
+   - *(수동 설정 시: **New + → Web Service** → Region `Singapore`, Build Command `npm install --omit=dev`, Start Command `npm start`, Health Check Path `/healthz`, Plan `Free`, Instance Count `1`)*
+2. **UptimeRobot으로 15분 슬립 방지 (`https://uptimerobot.com`)**
+   - 무료 가입 → **Add New Monitor** → Monitor Type: **HTTP(s)**
+   - URL: `https://<발급된-렌더-도메인>.onrender.com/healthz`
+   - Monitoring Interval: **Every 5 minutes** (무료 기본값 — `GET` 및 `HEAD /healthz` 모두 200 OK 응답)
+   - *참고:* Render 무료 플랜은 계정당 **월 750시간**(31일 = 744시간)을 제공하므로, 서비스 1개만 켜두면 한 달 내내 무료로 슬립 없이 유지할 수 있습니다. (수련회 당일 150~200명 동시접속 시 더 여유로운 CPU가 필요하면 당일만 Render Starter로 잠시 올렸다가 행사 후 Free로 되돌리셔도 됩니다.)
 
-# 2) 게임 서버 + Cloudflare 공개 터널 원클릭 동시 실행
-cd c:\Antigravity\Development\return-of-the-prodigal
-npm.cmd run tunnel
-```
-- 실행되면 터미널에 표시되는 `https://xxxx.trycloudflare.com` 주소를 방장·조원들에게 공유하면 됩니다. (방장이 해당 주소로 방을 만들면 대기실 **QR 코드도 공개 주소 기준으로 자동 생성**됩니다.)
-- 운영 중에는 실행 PC의 **절전 모드(슬립)를 해제**하고 터미널 창을 열어 두세요. 종료 시 `Ctrl + C`를 누르면 서버와 터널이 함께 안전하게 종료됩니다.
-
-#### B. Railway / Render (GitHub 연동 3분 배포)
-- **Build Command**: `npm install`
+#### B. Railway (GitHub 연동 배포)
+- **Build Command**: `npm install --omit=dev`
 - **Start Command**: `npm start`
 - **Health Check Path**: `/healthz`
-- **Instance Count**: `1` (512MB RAM 이상 플랜 권장, 수련회 시작 10분 전 미리 접속해 Cold Start 슬립 해제)
+- **Instance Count**: `1` (Region: Asia Southeast 권장)
 
 #### C. Fly.io
 ```bash

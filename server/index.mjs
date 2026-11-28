@@ -1,5 +1,5 @@
 // server/index.mjs
-// Single-process HTTP in-memory static server + GET /healthz + WebSocket multiplayer server.
+// Single-process HTTP in-memory static server + GET /healthz + GET /api/leaderboard + WebSocket server.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -7,6 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { LeaderboardStore } from './leaderboard.mjs';
 import { RoomManager } from './room-manager.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -66,7 +67,6 @@ function buildStaticCache() {
 }
 
 function tryResolveLazyAsset(urlPathname, cache) {
-  // Support assets generated after boot (Phase 2/3 sprites, maps, comics)
   let targetRoot = PUBLIC_DIR;
   let relUrl = urlPathname === '/' ? '/index.html' : urlPathname;
 
@@ -95,10 +95,18 @@ function tryResolveLazyAsset(urlPathname, cache) {
   }
 }
 
-export function createGameServer({ port = Number(process.env.PORT ?? 3000), host = '0.0.0.0' } = {}) {
+export function createGameServer({
+  port = Number(process.env.PORT ?? 3000),
+  host = '0.0.0.0',
+  leaderboardPath,
+  leaderboardStore,
+} = {}) {
   const bootTimeMs = Date.now();
   const assetCache = buildStaticCache();
-  const roomManager = new RoomManager();
+  const leaderboard =
+    leaderboardStore ||
+    new LeaderboardStore(leaderboardPath ? { filePath: leaderboardPath } : {});
+  const roomManager = new RoomManager({ leaderboard });
 
   const httpServer = http.createServer((req, res) => {
     const method = req.method || 'GET';
@@ -118,10 +126,31 @@ export function createGameServer({ port = Number(process.env.PORT ?? 3000), host
         ok: true,
         activeRooms: metrics.activeRooms,
         connectedClients: metrics.connectedClients,
+        dashboardSubscribers: metrics.dashboardSubscribers,
         tickDriftP99Ms: metrics.tickDriftP99Ms,
         rssMB,
         uptimeSec,
       });
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Content-Length': Buffer.byteLength(body),
+      });
+      if (method === 'HEAD') {
+        res.end();
+      } else {
+        res.end(body);
+      }
+      return;
+    }
+
+    if (pathname === '/api/leaderboard') {
+      if (method !== 'GET' && method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Method Not Allowed');
+        return;
+      }
+      const body = JSON.stringify(leaderboard.getPayload());
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -147,7 +176,7 @@ export function createGameServer({ port = Number(process.env.PORT ?? 3000), host
       return;
     }
 
-    let cached = assetCache.get(pathname) || tryResolveLazyAsset(pathname, assetCache);
+    const cached = assetCache.get(pathname) || tryResolveLazyAsset(pathname, assetCache);
     if (!cached) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not Found');
@@ -199,6 +228,7 @@ export function createGameServer({ port = Number(process.env.PORT ?? 3000), host
     httpServer,
     wss,
     roomManager,
+    leaderboard,
     refreshStaticCache() {
       assetCache.clear();
       for (const [k, v] of buildStaticCache().entries()) {
@@ -216,8 +246,9 @@ export function createGameServer({ port = Number(process.env.PORT ?? 3000), host
         });
       });
     },
-    close() {
+    async close() {
       roomManager.stop();
+      await leaderboard.flush().catch(() => {});
       for (const client of wss.clients) {
         try {
           client.terminate();

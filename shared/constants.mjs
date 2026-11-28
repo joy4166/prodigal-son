@@ -1,13 +1,15 @@
 // shared/constants.mjs
-// Authoritative v2.1 shared constants, 8-substage topology, 25 entity hitboxes,
-// stage balance parameters, Korean particle helper, and 8-step role rotation matrices.
+// Authoritative v3.1 shared constants, 8-substage topology, 35 entity hitboxes,
+// DIR_BIT bitmask helpers, SPLIT_PAD_ORDER adaptive tablet pad helper,
+// 12-gimmick & 3-act climax parameters, digit-aware Korean subject particle,
+// and deterministic mulberry32 Fisher-Yates 8-stage role schedule.
 
 export const GAME_WIDTH = 320;          // 논리 뷰포트 너비 (20 타일)
 export const GAME_HEIGHT = 288;         // 논리 뷰포트 높이 (18 타일)
 export const TILE_SIZE = 16;            // 기본 타일 크기 (16x16 px)
 
-export const MAP_TILE_WIDTH = 48;       // v2 광역 2D 맵 가로 타일 수
-export const MAP_TILE_HEIGHT = 48;      // v2 광역 2D 맵 세로 타일 수
+export const MAP_TILE_WIDTH = 48;       // 광역 2D 맵 가로 타일 수
+export const MAP_TILE_HEIGHT = 48;      // 광역 2D 맵 세로 타일 수
 export const MAP_PIXEL_WIDTH = MAP_TILE_WIDTH * TILE_SIZE;   // 768 px
 export const MAP_PIXEL_HEIGHT = MAP_TILE_HEIGHT * TILE_SIZE; // 768 px
 
@@ -57,6 +59,57 @@ export function normalizeStageId(rawStage) {
   return STAGES.includes(upper) ? upper : null;
 }
 
+// 태블릿 세로(768x1024) 양손 엄지 분할 패드 정렬용 표준 인체공학 순서 (좌측 엄지 선호 -> 우측 엄지 선호)
+export const SPLIT_PAD_ORDER = Object.freeze(['LEFT', 'UP', 'DOWN', 'RIGHT']);
+
+// 실시간 슬롯별 입력 가시화(slotInputs)용 4비트 방향 마스크 (0..15)
+export const DIR_BIT = Object.freeze({
+  UP: 1,
+  DOWN: 2,
+  LEFT: 4,
+  RIGHT: 8,
+});
+
+export function encodeDirsBitmask(dirs = {}) {
+  return (
+    (dirs.UP ? DIR_BIT.UP : 0) |
+    (dirs.DOWN ? DIR_BIT.DOWN : 0) |
+    (dirs.LEFT ? DIR_BIT.LEFT : 0) |
+    (dirs.RIGHT ? DIR_BIT.RIGHT : 0)
+  );
+}
+
+export function decodeDirsBitmask(mask = 0) {
+  const n = Number(mask) | 0;
+  return {
+    UP: Boolean(n & DIR_BIT.UP),
+    DOWN: Boolean(n & DIR_BIT.DOWN),
+    LEFT: Boolean(n & DIR_BIT.LEFT),
+    RIGHT: Boolean(n & DIR_BIT.RIGHT),
+  };
+}
+
+/**
+ * 태블릿 세로(768x1024) 적응형 양손 엄지 분할 패드 매핑 (MASTER_PLAN.md v3.1 §3.1)
+ */
+export function computeSplitPadAssignment(effectiveDirs = []) {
+  const set = new Set(Array.isArray(effectiveDirs) ? effectiveDirs : []);
+  const ordered = SPLIT_PAD_ORDER.filter((d) => set.has(d));
+  if (ordered.length >= 4) {
+    return { left: ['LEFT', 'UP'], right: ['DOWN', 'RIGHT'] };
+  }
+  if (ordered.length === 3) {
+    return { left: [ordered[0], ordered[1]], right: [ordered[2]] };
+  }
+  if (ordered.length === 2) {
+    return { left: [ordered[0]], right: [ordered[1]] };
+  }
+  if (ordered.length === 1) {
+    return { left: [ordered[0]], right: [ordered[0]] };
+  }
+  return { left: [], right: [] };
+}
+
 // 200인 20Hz 스냅샷 대역폭 최적화를 위해 1바이트 정수 tagIdx(0..7)로만 전송하는 죄책감 태그 사전
 export const SHADOW_GUILT_TAGS = Object.freeze([
   '염치가 없다!',
@@ -70,16 +123,16 @@ export const SHADOW_GUILT_TAGS = Object.freeze([
 ]);
 
 export const SIM_PHASES = Object.freeze([
-  'STAGE_BRIEFING',             // 전 서브스테이지 시작 전 미션 브리핑 카드 & 전원 출발 확인 대기 (위험/타이머 정지)
-  'PROLOGUE_DEPOSIT_SHOWCASE',  // 프롤로그 Cut 3 유산 수령 직후 2.8초 45+ 코인 폭발 쇼케이스 (버튼 비활성)
-  'PLAYING',                    // 일반 실시간 2D 협동 플레이
-  'BANKRUPTCY_CLIMAX',          // Stage 1-2 황금 왕좌 앞 9.5초 4박자 군중 환호->냉소->스포트라이트->바닥 추락
-  'FALLING_TO_STAGE2',          // Stage 1-2 바닥 붕괴 추락 호환 별칭 페이즈
-  'STAGE2_MIRAGE_CLIMAX',       // Stage 2-2 아버지 환영+집 모래 붕괴 및 동시 회개 다짐 프롬프트
+  'STAGE_BRIEFING',             // 서브스테이지 시작 전 미션 브리핑 (activePlayTimeMs 집계 제외!)
+  'PROLOGUE_DEPOSIT_SHOWCASE',  // 프롤로그 Cut 3 유산 수령 직후 2.8s 코인 분수 쇼케이스
+  'PLAYING',                    // 유일하게 activePlayTimeMs가 누적되는 실시간 2D 협동 플레이 페이즈!
+  'BANKRUPTCY_CLIMAX',          // Stage 1-2 황금 왕좌 앞 9.5s 4박자 환호->냉소->스포트라이트->추락
+  'FALLING_TO_STAGE2',          // Stage 1-2 추락 하위 호환 별칭
+  'STAGE2_MIRAGE_CLIMAX',       // Stage 2-2 아버지+집 환영 모래 붕괴 및 동시 회개 다짐 대기
   'REPENTANCE_PROMPT',          // Stage 3-2 회개의 마루 도달 (풍압 정지 & 동시 회개 대기)
-  'ENCIRCLEMENT_STUN',          // Stage 4-2 ~40개 정죄의 그림자 3웨이브 포위 (3.2s 집결 + 2.6s 절망 홀드)
-  'FATHER_RESCUE',              // Stage 4-2 대문 빛 폭발 + 맨발 아버지 3.0s 질주 + 0.4s 프리즈 + 3.7s 3중 파동
-  'RESTORATION_CUTSCENE',       // Stage 4-2 12.0초 (대사당 4.0초 × 3단) 여유 있는 회복 및 잔칫집 입장 컷신
+  'ENCIRCLEMENT_STUN',          // Stage 4-2 96개 정죄의 그림자 전면 암전 포위 (3.2s 집결 + 2.6s 홀드)
+  'FATHER_RESCUE',              // Stage 4-2 수직 황금 은혜의 빛길(3.0s 질주) + 0.4s 포옹 프리즈 + 3.7s 새벽 노을 파동
+  'RESTORATION_CUTSCENE',       // Stage 4-2 12.0s (대사당 4.0s × 3줄) 회복 예복·가락지·잔칫집 입장 컷신
 ]);
 
 export const PROMPT_IDS = Object.freeze({
@@ -120,21 +173,45 @@ export const FX_EVENTS = Object.freeze({
   SPOTLIGHT_ISOLATE: 'SPOTLIGHT_ISOLATE',
   LIGHTS_OUT: 'SPOTLIGHT_ISOLATE',
   FLOOR_DROP: 'FLOOR_DROP',
+  TUG_OF_WAR: 'TUG_OF_WAR',
   PIG_LAUNCH: 'PIG_LAUNCH',
   CAROB_EAT: 'CAROB_EAT',
   CHECKPOINT_RESET: 'CHECKPOINT_RESET',
   SWITCH_OPEN: 'SWITCH_OPEN',
+  TIMED_SWITCH_OPEN: 'TIMED_SWITCH_OPEN',
+  TIMED_GATE_CLOSE: 'TIMED_GATE_CLOSE',
+  SLIP_SLIDE: 'SLIP_SLIDE',
+  STEALTH_ALERT: 'STEALTH_ALERT',
+  BARREL_HIT: 'BARREL_HIT',
   TRAP_ALERT: 'TRAP_ALERT',
-  THORN_PRICK: 'THORN_PRICK',
+  CACTUS_BOUNCE: 'CACTUS_BOUNCE',
+  THORN_PRICK: 'CACTUS_BOUNCE',
+  WHIRLWIND_TELEPORT: 'WHIRLWIND_TELEPORT',
   MIRAGE_FADE: 'MIRAGE_FADE',
   SHADOW_HIT: 'SHADOW_HIT',
+  GUILT_HIT: 'SHADOW_HIT',
+  GUILT_ECHO_HIT: 'GUILT_ECHO_HIT',
+  GUILT_OVERWHELM: 'GUILT_OVERWHELM',
+  LANTERN_PURIFY: 'LANTERN_PURIFY',
+  LANTERN_CLEANSE: 'LANTERN_PURIFY',
   GATE_LIGHT_BURST: 'GATE_LIGHT_BURST',
+  GRACE_PATH_CLEAVE: 'GRACE_PATH_CLEAVE',
   FATHER_RESCUE: 'FATHER_RESCUE',
-  TRIPLE_SHOCKWAVE: 'TRIPLE_SHOCKWAVE',
+  DAWN_EMBRACE: 'DAWN_EMBRACE',
+  TRIPLE_SHOCKWAVE: 'DAWN_EMBRACE',
   RESTORE_ROBE: 'RESTORE_ROBE',
+  LEADERBOARD_UPDATE: 'LEADERBOARD_UPDATE',
 });
 
-export const VALID_FX_EVENTS = Object.freeze([...new Set(Object.values(FX_EVENTS))]);
+export const VALID_FX_EVENTS = Object.freeze([
+  ...new Set([
+    ...Object.values(FX_EVENTS),
+    'THORN_PRICK',
+    'TRIPLE_SHOCKWAVE',
+    'GUILT_HIT',
+    'LANTERN_CLEANSE',
+  ]),
+]);
 
 export const DIRS = Object.freeze(['UP', 'DOWN', 'LEFT', 'RIGHT']);
 export const CLOCKWISE_DIRS = Object.freeze(['UP', 'RIGHT', 'DOWN', 'LEFT']);
@@ -174,7 +251,7 @@ export const ROOM_LIMITS = Object.freeze({
   MAX_BUFFERED_BYTES: 65_536,
 });
 
-// 월드 (x, y) = 발밑 접지 중심점 기준 상대 히트박스 (MASTER_PLAN.md v2.1 §2.3 & ART_BIBLE.md v2.1 §3.1)
+// 월드 (x, y) = 발밑 접지 중심점 기준 상대 히트박스 (MASTER_PLAN.md v3.1 §2.3 & ART_BIBLE.md v3.1 §3.1)
 export const PLAYER_HITBOX = Object.freeze({
   offsetX: -6,
   offsetY: -8,
@@ -182,7 +259,9 @@ export const PLAYER_HITBOX = Object.freeze({
   height: 10,
 });
 
+// 35종 월드 엔티티 히트박스 (sprites-manifest.json v3 바이트 단위 1:1 일치)
 export const ENTITY_HITBOXES = Object.freeze({
+  // 기존 25종
   temptress:        Object.freeze({ offsetX: -6,  offsetY: -8,  width: 12, height: 10 }),
   false_friend:     Object.freeze({ offsetX: -6,  offsetY: -8,  width: 12, height: 10 }),
   party_dancer:     Object.freeze({ offsetX: -6,  offsetY: -8,  width: 12, height: 10 }),
@@ -208,6 +287,18 @@ export const ENTITY_HITBOXES = Object.freeze({
   gate_door:        Object.freeze({ offsetX: -16, offsetY: -14, width: 32, height: 16 }),
   crumble_tile:     Object.freeze({ offsetX: -7,  offsetY: -7,  width: 14, height: 14 }),
   trap_ambush:      Object.freeze({ offsetX: -8,  offsetY: -8,  width: 16, height: 16 }),
+
+  // v3.1 신규 10종 (12대 기믹 완전체)
+  timed_switch:     Object.freeze({ offsetX: -8,  offsetY: -8,  width: 16, height: 12 }),
+  timed_gate:       Object.freeze({ offsetX: -16, offsetY: -14, width: 32, height: 16 }),
+  slippery_puddle:  Object.freeze({ offsetX: -8,  offsetY: -8,  width: 16, height: 16 }),
+  current_tile:     Object.freeze({ offsetX: -8,  offsetY: -8,  width: 16, height: 16 }),
+  bouncer_guard:    Object.freeze({ offsetX: -6,  offsetY: -8,  width: 12, height: 10 }),
+  hay_shelter:      Object.freeze({ offsetX: -14, offsetY: -12, width: 28, height: 16 }),
+  rolling_barrel:   Object.freeze({ offsetX: -9,  offsetY: -9,  width: 18, height: 14 }),
+  sand_whirlwind:   Object.freeze({ offsetX: -10, offsetY: -10, width: 20, height: 16 }),
+  guilt_echo:       Object.freeze({ offsetX: -8,  offsetY: -9,  width: 16, height: 12 }),
+  memory_lantern:   Object.freeze({ offsetX: -10, offsetY: -10, width: 20, height: 14 }),
 });
 
 export const PHYSICS = Object.freeze({
@@ -216,19 +307,36 @@ export const PHYSICS = Object.freeze({
   PLAYER_HITBOX,
   IFRAME_SEC: 0.65,
   RESPAWN_INVULN_SEC: 1.0,
-  MAX_SUBSTEP_PX: 4,                    // 모든 강제 넉백/비행 시 벽·닫힌 성문 관통 방지용 최대 서브스텝 (<= 4px)
+  MAX_SUBSTEP_PX: 4,                    // 모든 강제 넉백/비행/회오리/컨베이어 이동 시 <= 4px 서브스텝 클램핑
+  TUG_OF_WAR_JITTER_PX: 2.5,            // 반대 입력 동시 경합 시 ±2.5px 고주파 제자리 떨림 진폭
+  GAMEPAD_DEADZONE: 0.35,               // 물리 컨트롤러 아날로그 스틱 데드존
+});
+
+const GIMMICKS_CONFIG = Object.freeze({
+  CRUMBLE_SHAKE_SEC: 0.65,
+  CRUMBLE_PIT_SEC: 3.5,
+  AMBUSH_TELEGRAPH_SEC: 0.45,           // Stage 1, 2, 4 전용 (Stage 3 배치 금지!)
+  AMBUSH_TRIGGER_RADIUS: 72,
+  TIMED_GATE_OPEN_SEC: 7.5,             // 기믹 #6: 7.5s 카운트다운 성문 개방
+  SLIP_GLIDE_SPEED: 96,                 // 기믹 #7: 미끄러운 바닥 관성 활주 속도 (px/s)
+  SLIP_STEER_BLEND: 0.22,               // 기믹 #7: 활주 중 교차로 수직 조향 반영률
+  CURRENT_PUSH_SPEED: 44,               // 기믹 #8: 배수로/모래류 컨베이어 밀림 속도 (px/s)
+  VISION_CONE_RANGE_PX: 92,             // 기믹 #9: 경비병/횃불 추심원 시야각 사거리
+  VISION_CONE_HALF_ANGLE_DEG: 28,       // 기믹 #9: 시야 부채꼴 반각 (±28° = 총 56°)
+  VISION_ALERT_SPRINT_SPEED: 92,        // 기믹 #9: 발각 시 경보 질주 속도 (2.2s)
+  VISION_ALERT_COOLDOWN_SEC: 3.5,
+  BARREL_SPEED: 104,                    // 기믹 #10: 구르는 오크통/바위 속도 (px/s)
+  BARREL_SPAWN_INTERVAL_SEC: 3.2,
+  BARREL_KNOCKBACK_PX: 44,
+  BARREL_STAGGER_SEC: 0.35,
 });
 
 export const STAGE_CONFIG = Object.freeze({
   INITIAL_WEALTH: 100_000_000,
   PROLOGUE_DEPOSIT_SHOWCASE_SEC: 2.8,
 
-  TRAPS: Object.freeze({
-    CRUMBLE_SHAKE_SEC: 0.65,            // 밟은 후 0.65s 진동 뒤 함몰
-    CRUMBLE_PIT_SEC: 3.5,               // 3.5s 낭떠러지 구멍 유지 후 복구
-    AMBUSH_TELEGRAPH_SEC: 0.45,         // 매복 함정 발동 0.45s 전 '!' 머리 위 경고
-    AMBUSH_TRIGGER_RADIUS: 72,
-  }),
+  GIMMICKS: GIMMICKS_CONFIG,
+  TRAPS: GIMMICKS_CONFIG,               // v2 하위 호환 별칭
 
   STAGE_1: Object.freeze({
     BASE_DEBT_HIT: 4_500_000,
@@ -254,11 +362,16 @@ export const STAGE_CONFIG = Object.freeze({
     CAROB_RESPAWN_SEC: 8.0,
     STARVATION_GRACE_SEC: 1.5,
     RESPAWN_INVULN_SEC: 1.0,
-    PIG_LAUNCH_DIST_PX: 64,             // 돼지 충돌 시 64px 포물선 비행 (리셋 없음!)
+    PIG_LAUNCH_DIST_PX: 64,
     PIG_LAUNCH_DURATION_SEC: 0.55,
     PIG_LAUNCH_HUNGER_PENALTY: 12,
-    PURSUER_SPAWN_DELAY_SEC: 2.5,       // 출발 및 체크포인트 리스폰 시 브레드크럼 초기화 후 2.5s 재유예
-    PURSUER_SPEED: 62,
+    PURSUER_SPAWN_DELAY_SEC: 2.5,
+    PURSUER_SPEED: 55,                  // v3.1 공정 추격 속도 (55 px/s)
+    PURSUER_PIG_HIT_PAUSE_SEC: 0.85,    // 돼지에 치인 직후 추심원 0.85s 주춤
+    PURSUER_LEASH_CAP_PX: 240,
+    CHECKPOINT1_TARGET_RATIO: 0.32,
+    CHECKPOINT2_TARGET_RATIO: 0.60,
+    MIN_CP2_TO_MIRAGE_BFS_PX: 280,
     MIRAGE_FATHER_TRIGGER_DIST: 36,
     MIRAGE_CRUMBLE_LEAD_SEC: 1.8,
   }),
@@ -266,9 +379,17 @@ export const STAGE_CONFIG = Object.freeze({
   STAGE_3: Object.freeze({
     SANDSTORM_PERIOD_SEC: 5.0,
     SANDSTORM_WARN_SEC: 1.2,
-    SANDSTORM_PUSH_SPEED: 62,
+    SANDSTORM_PUSH_SPEED: 35,           // v3.1 35 px/s 산들 밀림풍
     CACTUS_KNOCKBACK_PX: 36,
-    CACTUS_STAGGER_SEC: 0.40,
+    CACTUS_STAGGER_SEC: 0.28,
+    WHIRLWIND_CONDENSE_SEC: 1.2,
+    WHIRLWIND_ACTIVE_SEC: 4.5,
+    WHIRLWIND_FADE_SEC: 0.8,
+    WHIRLWIND_COOLDOWN_SEC: 1.5,
+    WHIRLWIND_DRIFT_SPEED: 38,
+    WHIRLWIND_TELEPORT_SEC: 0.9,        // z: 0->56->0 체공 면역 낙하
+    WHIRLWIND_PEAK_Z_PX: 56,
+    WHIRLWIND_LAND_INVULN_SEC: 0.8,
     MIRAGE_DISSOLVE_RADIUS: 40,
     MIRAGE_SLOW_FACTOR: 0.70,
     MIRAGE_SLOW_SEC: 1.2,
@@ -281,72 +402,84 @@ export const STAGE_CONFIG = Object.freeze({
     SHADOW_KNOCKBACK_PX: 64,
     SHADOW_SLIDE_SEC: 0.42,
     SHADOW_INVULN_SEC: 0.85,
+    INITIAL_GUILT: 0,
+    MAX_GUILT: 100,
+    GUILT_PER_HIT: 24,
+    GUILT_MIN_SPEED_FACTOR: 0.68,
+    GUILT_KNEEL_SEC: 1.5,
+    GUILT_TAP_REDUCE_SEC: 0.18,         // 슬롯별 Rising-Edge 탭 1회당 0.18s 단축
+    GUILT_POST_KNEEL_RESET: 55,
+    GUILT_POST_KNEEL_IMMUNE_SEC: 1.0,   // 기상 직후 1.0s 죄책감·넉백 면역
+    LANTERN_CLEANSE_AMOUNT: 50,
+    LANTERN_REPEL_RADIUS_PX: 104,
+    LANTERN_SAFE_AURA_PX: 36,
     CLIMAX_TRIGGER_DIST: 88,
-    WAVE1_RING_COUNT: 10,
-    HORDE_EXTRA_COUNT: 30,              // 총 40개 정죄의 그림자 군집
+    CLIMAX_HORDE_TOTAL: 96,             // 96개 정죄의 그림자 전면 암전
+    GRACE_PATH_WIDTH_PX: 56,            // 폭 56px 수직 황금 은혜의 빛길
     HORDE_SWARM_BUILD_SEC: 3.2,
     DESPAIR_HOLD_SEC: 2.6,
     FATHER_SPRINT_SEC: 3.0,
     IMPACT_FREEZE_SEC: 0.4,
-    TRIPLE_SHOCKWAVE_SEC: 3.7,
-    RESTORATION_LINE_SEC: 4.0,          // 회복 대사 1줄당 4.0초 × 3줄 = 12.0초
+    DAWN_EMBRACE_SEC: 3.7,
+    TRIPLE_SHOCKWAVE_SEC: 3.7,          // 하위 호환 별칭
+    RESTORATION_LINE_SEC: 4.0,
     RESTORATION_OUTRO_SEC: 12.0,
   }),
 
   ENDING: Object.freeze({
-    LOGO_PURE_HOLD_SEC: 2.8,            // 2.8s 순수 로고 홀드 (버튼 클릭 비활성 보호)
-    FADE_IN_UNLOCK_SEC: 3.8,            // 문구 페이드인 후 3.8s 시점에 [ 타이틀로 돌아가기 ] 활성화
+    LOGO_PURE_HOLD_SEC: 2.8,
+    FADE_IN_UNLOCK_SEC: 3.8,
   }),
 });
 
-// NARRATIVE_SCRIPT.md v2.1 §2 8개 서브스테이지 미션 브리핑 단일 진실 공급원
+// NARRATIVE_SCRIPT.md v3.1 §2 8개 서브스테이지 미션 브리핑 단일 진실 공급원
 export const STAGE_BRIEFINGS = Object.freeze({
   STAGE_1_1: Object.freeze({
     stageTitle: '제1-1장: 먼 나라의 연회 골목',
-    objective: '골목 아래 스위치를 밟아 문을 열고\n대신전 입구로 나아가세요!',
-    warning: '거짓 친구가 가까이 오면 달려들어\n술값으로 금화를 뜯어갑니다!',
+    objective: '경비의 불빛을 피해 스위치를 밟고\n대신전 입구로 나아가세요!',
+    warning: '포도주 카펫은 미끄럽고 오크통과\n거짓 친구가 금화를 노립니다!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_1_2: Object.freeze({
     stageTitle: '제1-2장: 황금 왕좌의 대신전',
-    objective: '성문 퍼즐과 유혹 회랑을 지나\n북쪽 황금 왕좌로 나아가세요!',
-    warning: '붉은 원 위의 연회상·수레·상자는\n모두 무서운 빚 함정입니다!',
+    objective: '7.5초 시한 성문과 유혹 회랑을 지나\n북쪽 황금 왕좌로 나아가세요!',
+    warning: '장막 뒤에 숨어 불빛을 피하고\n붉은 원의 빚 함정을 비키세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_2_1: Object.freeze({
     stageTitle: '제2-1장: 진흙탕 돼지우리',
-    objective: '쥐엄나무 열매로 기력을 챙기며\n스위치를 밟아 우리를 탈출하세요!',
-    warning: '2.5초 뒤 추심원이 끝까지 쫓아옵니다!\n잡히면 체크포인트로 끌려갑니다!',
+    objective: '순환 통로의 열매로 기력을 챙기며\n스위치를 밟아 우리를 탈출하세요!',
+    warning: '진흙탕과 배수로 물살을 조심하고\n건초더미에 숨어 횃불을 피하세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_2_2: Object.freeze({
     stageTitle: '제2-2장: 굶주림의 메마른 언덕',
-    objective: '건초 매복 돼지와 붕괴 발판을 넘어\n저 모래 언덕 끝으로 가세요!',
-    warning: '돼지에 치이면 멀리 튕겨 나가며\n허기가 크게 줄어듭니다!',
+    objective: '시한 수문과 건초 매복 돼지를 넘어\n저 모래 언덕 끝으로 가세요!',
+    warning: '추심원을 순환 길로 따돌리면서\n열매를 챙겨 달려 나가세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_3_1: Object.freeze({
-    stageTitle: '제3-1장: 모래폭풍 협곡',
-    objective: '5초마다 바뀌는 강풍을 바위 뒤에\n몸을 숨기며 협곡을 돌파하세요!',
-    warning: '강풍에 밀려 가시 선인장이나\n무너지는 절벽에 닿지 마세요!',
+    stageTitle: '제3-1장: 모래폭풍과 가시벽 협곡',
+    objective: '불어오는 바람을 함께 버텨내며\n바위 대피 홈으로 협곡을 넘으세요!',
+    warning: '바람에 밀려 가시벽에 튕기거나\n모래 회오리에 휩쓸리지 마세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_3_2: Object.freeze({
     stageTitle: '제3-2장: 신기루 사막과 회개의 마루',
-    objective: '달콤한 향수 신기루를 지나쳐\n회개의 마루 제단으로 오르세요!',
-    warning: '따뜻한 방·식탁·미소 환영에 닿으면\n모래 늪에 발이 느려집니다!',
+    objective: '시한 석문과 달콤한 신기루를 지나\n회개의 마루 제단으로 오르세요!',
+    warning: '바닥에 모래 고리가 피어오르면\n회오리가 날아가게 하니 피하세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_4_1: Object.freeze({
-    stageTitle: '제4-1장: 정죄의 어두운 골짜기',
-    objective: '끈질기게 따라오는 정죄의 그림자를\n헤치고 골짜기 성문을 여세요!',
-    warning: '그림자에 닿으면 크게 밀려나지만\n절대 처음으로 되돌아가진 않습니다!',
+    stageTitle: '제4-1장: 죄책감의 어두운 골짜기',
+    objective: '길가의 기억 등불을 밝혀 어둠을 씻고\n골짜기 성문을 넘어 나아가세요!',
+    warning: '정죄 그림자와 죄의 메아리에 닿으면\n시야가 좁아지고 발이 무거워집니다!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_4_2: Object.freeze({
-    stageTitle: '제4-2장: 집 앞의 포위망과 아버지의 품',
-    objective: '마지막 성문을 열고 저 멀리\n등불 켜진 아버지 집으로 가세요!',
-    warning: '수많은 정죄의 그림자가 에워싸도\n끝까지 대문을 바라보세요!',
+    stageTitle: '제4-2장: 집 앞의 어둠과 은혜의 빛길',
+    objective: '등불로 죄책감을 씻으며 마지막 문을 열고\n아버지의 집 대문으로 가세요!',
+    warning: '수많은 어둠이 앞을 가로막아도\n끝까지 아버지 집을 바라보세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
 });
@@ -420,20 +553,110 @@ export const STAGE_ROTATION_INDEX = Object.freeze({
   STAGE_4_2: 7,
 });
 
-// 3인 협동 8단계 서브스테이지별 순환 방향 매트릭스 (MASTER_PLAN.md v2.1 §3.3)
-const ROLE_MATRIX_3P = Object.freeze([
-  Object.freeze([['UP', 'DOWN'], ['LEFT'], ['RIGHT']]),     // 0: STAGE_1_1
-  Object.freeze([['RIGHT'], ['LEFT', 'UP'], ['DOWN']]),     // 1: STAGE_1_2
-  Object.freeze([['DOWN'], ['LEFT'], ['UP', 'RIGHT']]),     // 2: STAGE_2_1
-  Object.freeze([['UP', 'LEFT'], ['RIGHT'], ['DOWN']]),     // 3: STAGE_2_2
-  Object.freeze([['LEFT'], ['DOWN', 'RIGHT'], ['UP']]),     // 4: STAGE_3_1
-  Object.freeze([['UP'], ['DOWN'], ['LEFT', 'RIGHT']]),     // 5: STAGE_3_2
-  Object.freeze([['DOWN', 'RIGHT'], ['UP'], ['LEFT']]),     // 6: STAGE_4_1
-  Object.freeze([['LEFT'], ['UP', 'DOWN'], ['RIGHT']]),     // 7: STAGE_4_2
-]);
+export const DEFAULT_ROLE_SEED = 0x57424833;
 
 /**
- * 정교한 한글 주격 조사 순수 함수 (MASTER_PLAN.md v2.1 §5.2)
+ * 결정론적 32비트 PRNG (mulberry32)
+ */
+export function createMulberry32(seed = DEFAULT_ROLE_SEED) {
+  let t = (Number(seed) >>> 0) || 0x6d2b79f5;
+  return function nextRandom() {
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const mulberry32 = createMulberry32;
+
+export function fisherYatesDirs(rng) {
+  const arr = [...DIRS];
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+  return arr;
+}
+
+function sortCanonicalDirs(dirs) {
+  return [...dirs].sort((a, b) => DIRS.indexOf(a) - DIRS.indexOf(b));
+}
+
+/**
+ * 집합 동등성 기반 직전 스테이지 방향 배정 중복 판정 (MASTER_PLAN.md v3.1 §3.4)
+ */
+export function isSameRoleAssignment(prev, next, playerCount) {
+  if (!prev || !next) return false;
+  for (let s = 0; s < playerCount; s += 1) {
+    const a = (prev[s] || []).slice().sort().join(',');
+    const b = (next[s] || []).slice().sort().join(',');
+    if (a !== b) return false;
+  }
+  return true;
+}
+
+/**
+ * 룸 단위 roleSeed 기반 8단계(STAGE_1_1..STAGE_4_2) 결정론적 Fisher-Yates 방향 스케줄 산출
+ */
+export function computeStageRoleSchedule(playerCount, roleSeed = DEFAULT_ROLE_SEED) {
+  const count = Math.max(1, Math.min(PLAYER_LIMITS.MAX_PLAYERS, Number(playerCount) || 1));
+  const rng = createMulberry32(roleSeed ?? DEFAULT_ROLE_SEED);
+  const schedule = [];
+
+  for (let stageIdx = 0; stageIdx < ARCADE_STAGES.length; stageIdx += 1) {
+    if (count === 1) {
+      schedule.push(Object.freeze({ 0: Object.freeze([...DIRS]) }));
+      continue;
+    }
+
+    const prev = schedule.length > 0 ? schedule[schedule.length - 1] : null;
+    let chosen = null;
+
+    for (let attempt = 0; attempt < 64; attempt += 1) {
+      let candidate = {};
+      if (count === 2) {
+        const shuffled = fisherYatesDirs(rng);
+        candidate = {
+          0: Object.freeze(sortCanonicalDirs(shuffled.slice(0, 2))),
+          1: Object.freeze(sortCanonicalDirs(shuffled.slice(2, 4))),
+        };
+      } else if (count === 3) {
+        const dualSlot = Math.floor(rng() * 3);
+        const shuffled = fisherYatesDirs(rng);
+        const dualDirs = Object.freeze(sortCanonicalDirs(shuffled.slice(0, 2)));
+        let singleIdx = 2;
+        for (let s = 0; s < 3; s += 1) {
+          if (s === dualSlot) {
+            candidate[s] = dualDirs;
+          } else {
+            candidate[s] = Object.freeze([shuffled[singleIdx]]);
+            singleIdx += 1;
+          }
+        }
+      } else {
+        const shuffled = fisherYatesDirs(rng);
+        for (let s = 0; s < 4; s += 1) {
+          candidate[s] = Object.freeze([shuffled[s]]);
+        }
+      }
+
+      if (!isSameRoleAssignment(prev, candidate, count)) {
+        chosen = Object.freeze(candidate);
+        break;
+      }
+      chosen = Object.freeze(candidate);
+    }
+
+    schedule.push(chosen);
+  }
+
+  return Object.freeze(schedule);
+}
+
+/**
+ * 한글 음절 + 아라비아 숫자(0..9) + 영문 완벽 지원 주격 조사 (MASTER_PLAN.md v3.1 §6.1)
  */
 export function withSubjectParticle(rawName) {
   const name = String(rawName || '방장').trim() || '방장';
@@ -445,16 +668,20 @@ export function withSubjectParticle(rawName) {
     const hasBatchim = (code - 0xac00) % 28 !== 0;
     if (!hasBatchim) return `${name}가`;
     const hangulLen = [...name].length;
-    if (hangulLen === 2 && lastChar !== '님' && lastChar !== '장') {
+    if (hangulLen === 2 && lastChar !== '님' && lastChar !== '장' && lastChar !== '팀') {
       return `${name}이가`;
     }
     return `${name}이`;
   }
 
-  // 2) 영문/숫자 폴백
+  // 2) 아라비아 숫자 (0..9): 2(이), 4(사), 5(오), 9(구)는 받침 없음('가'), 0,1,3,6,7,8은 받침 있음('이')
+  if (code >= 0x30 && code <= 0x39) {
+    return '2459'.includes(lastChar) ? `${name}가` : `${name}이`;
+  }
+
+  // 3) 영문 폴백
   const lower = lastChar.toLowerCase();
-  const isVowelOrSoft = 'aeiouyw2459'.includes(lower);
-  return `${name}${isVowelOrSoft ? '가' : '이'}`;
+  return 'aeiouyw'.includes(lower) ? `${name}가` : `${name}이`;
 }
 
 /**
@@ -502,24 +729,40 @@ export function calculateStage2SpeedMultiplier(hunger) {
   );
 }
 
+/**
+ * Stage 4 죄책감(0..100) 비례 이동속도 배율 계산 (1.0x -> 0.68x)
+ */
+export function calculateStage4GuiltSpeedMultiplier(guilt) {
+  const clamped = Math.max(0, Math.min(STAGE_CONFIG.STAGE_4.MAX_GUILT, Number(guilt) || 0));
+  const minFactor = STAGE_CONFIG.STAGE_4.GUILT_MIN_SPEED_FACTOR;
+  return 1.0 - (1.0 - minFactor) * (clamped / STAGE_CONFIG.STAGE_4.MAX_GUILT);
+}
+
 export function getStageRotationIndex(stageId = 'STAGE_1_1') {
   const canonical = normalizeStageId(stageId) || 'STAGE_1_1';
   return STAGE_ROTATION_INDEX[canonical] ?? 0;
 }
 
 /**
- * 인원수, 서브스테이지, 슬롯 인덱스에 따른 기본 담당 방향 반환 (MASTER_PLAN.md v2.1 §3.3)
+ * 인원수, 서브스테이지, 슬롯 인덱스, roleSeed에 따른 담당 방향 반환 (MASTER_PLAN.md v3.1 §3.4)
  * - slotIndex가 숫자로 주어지면 해당 슬롯의 방향 배열(string[]) 반환
  * - slotIndex가 생략(undefined/null)되면 { 0: [...], 1: [...] } 전체 슬롯 맵 반환
  */
-export function getAssignedDirections(playerCount, stageId = 'STAGE_1_1', slotIndex = undefined) {
+export function getAssignedDirections(
+  playerCount,
+  stageId = 'STAGE_1_1',
+  slotIndex = undefined,
+  roleSeed = DEFAULT_ROLE_SEED
+) {
   const count = Math.max(1, Math.min(PLAYER_LIMITS.MAX_PLAYERS, Number(playerCount) || 1));
   const rotIdx = getStageRotationIndex(stageId);
+  const schedule = computeStageRoleSchedule(count, roleSeed ?? DEFAULT_ROLE_SEED);
+  const stageMap = schedule[rotIdx] || schedule[0];
 
   if (slotIndex === undefined || slotIndex === null) {
     const bySlot = {};
     for (let s = 0; s < count; s += 1) {
-      bySlot[s] = getAssignedDirections(count, stageId, s);
+      bySlot[s] = [...(stageMap[s] || [])];
     }
     return bySlot;
   }
@@ -528,38 +771,28 @@ export function getAssignedDirections(playerCount, stageId = 'STAGE_1_1', slotIn
   if (!Number.isInteger(slot) || slot < 0 || slot >= count) {
     return [];
   }
-
-  if (count === 1) {
-    return [...DIRS];
-  }
-
-  if (count === 2) {
-    const isOddRotation = rotIdx % 2 === 1;
-    if (!isOddRotation) {
-      return slot === 0 ? ['UP', 'DOWN'] : ['LEFT', 'RIGHT'];
-    }
-    return slot === 0 ? ['LEFT', 'RIGHT'] : ['UP', 'DOWN'];
-  }
-
-  if (count === 3) {
-    const row = ROLE_MATRIX_3P[rotIdx % ROLE_MATRIX_3P.length];
-    return [...(row[slot] || [])];
-  }
-
-  // count === 4: 1인 1방향 시계방향 순환 (0..7)
-  return [CLOCKWISE_DIRS[(slot + rotIdx) % 4]];
+  return [...(stageMap[slot] || [])];
 }
 
 export const getRoleDirections = getAssignedDirections;
 
-export function getAssignedDirectionsBySlot(playerCount, stageId = 'STAGE_1_1') {
-  return getAssignedDirections(playerCount, stageId);
+export function getAssignedDirectionsBySlot(
+  playerCount,
+  stageId = 'STAGE_1_1',
+  roleSeed = DEFAULT_ROLE_SEED
+) {
+  return getAssignedDirections(playerCount, stageId, undefined, roleSeed);
 }
 
 /**
  * 연결 단절 슬롯의 방향키를 활성 슬롯에 라운드로빈으로 임시 위임
  */
-export function getEffectiveDirections(playerCount, stageId = 'STAGE_1_1', connectedSlots = []) {
+export function getEffectiveDirections(
+  playerCount,
+  stageId = 'STAGE_1_1',
+  connectedSlots = [],
+  roleSeed = DEFAULT_ROLE_SEED
+) {
   const count = Math.max(1, Math.min(PLAYER_LIMITS.MAX_PLAYERS, Number(playerCount) || 1));
   const activeSet = new Set();
   for (const rawSlot of connectedSlots || []) {
@@ -574,17 +807,16 @@ export function getEffectiveDirections(playerCount, stageId = 'STAGE_1_1', conne
     return {};
   }
 
+  const assignedMap = getAssignedDirections(count, stageId, undefined, roleSeed);
   const effectiveBySlot = {};
   for (let s = 0; s < count; s += 1) {
-    effectiveBySlot[s] = activeSet.has(s)
-      ? [...getAssignedDirections(count, stageId, s)]
-      : [];
+    effectiveBySlot[s] = activeSet.has(s) ? [...(assignedMap[s] || [])] : [];
   }
 
   let orphanIdx = 0;
   for (let d = 0; d < count; d += 1) {
     if (activeSet.has(d)) continue;
-    const orphanDirs = getAssignedDirections(count, stageId, d);
+    const orphanDirs = assignedMap[d] || [];
     for (const dir of orphanDirs) {
       const targetSlot = active[orphanIdx % active.length];
       orphanIdx += 1;

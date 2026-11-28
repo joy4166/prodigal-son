@@ -1,8 +1,8 @@
 // server/room-manager.mjs
-// Manages up to 80 concurrent cooperative/solo rooms, single 30Hz master simulation loop,
-// 20Hz single-stringify broadcast, 8-substage role rotation, hostSlot auto-migration,
-// full-phase reconnect hydration (including STAGE_BRIEFING, PROLOGUE_DEPOSIT_SHOWCASE,
-// STAGE2_MIRAGE_CLIMAX, REPENTANCE_PROMPT, COMPLETE), and room GC.
+// Manages up to 80 concurrent cooperative/solo rooms, isolated dashboard subscribers,
+// single 30Hz master simulation loop, 20Hz single-stringify broadcast,
+// deterministic Fisher-Yates roleSeed schedules, slotInputs bitmasks, dual Top-10 leaderboard,
+// hostSlot auto-migration, full-phase reconnect hydration, and room GC.
 
 import crypto from 'node:crypto';
 import {
@@ -12,6 +12,8 @@ import {
   ROOM_LIMITS,
   SNAPSHOT_RATE,
   TICK_RATE,
+  computeStageRoleSchedule,
+  encodeDirsBitmask,
   getAssignedDirections,
   getAssignedDirectionsBySlot,
   getEffectiveDirections,
@@ -25,8 +27,10 @@ import {
   buildErrorMessage,
   encodeMessage,
   parseClientMessage,
+  sanitizeTeamName,
 } from '../shared/protocol.mjs';
 import { GameSim } from './game-sim.mjs';
+import { LeaderboardStore } from './leaderboard.mjs';
 
 const WS_OPEN = 1;
 
@@ -35,11 +39,15 @@ function randomId(bytes = 12) {
 }
 
 export class RoomManager {
-  constructor() {
+  constructor({ leaderboard = null } = {}) {
     /** @type {Map<string, object>} */
     this.rooms = new Map();
     /** @type {Map<object, object>} ws -> clientContext */
     this.clients = new Map();
+    /** @type {Set<object>} Isolated projector / modal dashboard subscribers */
+    this.dashboardSubscribers = new Set();
+
+    this.leaderboard = leaderboard || new LeaderboardStore();
 
     this.tickIntervalMs = 1000 / TICK_RATE;
     this.snapshotIntervalMs = 1000 / SNAPSHOT_RATE;
@@ -81,8 +89,10 @@ export class RoomManager {
 
   getHealthMetrics() {
     let connectedClients = 0;
-    for (const ws of this.clients.keys()) {
-      if (ws.readyState === WS_OPEN) connectedClients += 1;
+    for (const [ws, ctx] of this.clients.entries()) {
+      if (ws.readyState === WS_OPEN && !(ctx.isDashboardOnly && !ctx.roomCode)) {
+        connectedClients += 1;
+      }
     }
 
     let tickDriftP99Ms = 0;
@@ -95,6 +105,7 @@ export class RoomManager {
     return {
       activeRooms: this.rooms.size,
       connectedClients,
+      dashboardSubscribers: this.dashboardSubscribers.size,
       tickDriftP99Ms,
     };
   }
@@ -104,6 +115,7 @@ export class RoomManager {
       ws,
       roomCode: null,
       playerId: null,
+      isDashboardOnly: false,
       windowStartMs: Date.now(),
       msgCountInWindow: 0,
       warnedInWindow: false,
@@ -111,6 +123,7 @@ export class RoomManager {
   }
 
   handleSocketClose(ws) {
+    this.dashboardSubscribers.delete(ws);
     const ctx = this.clients.get(ws);
     if (!ctx) return;
     this.clients.delete(ws);
@@ -121,7 +134,6 @@ export class RoomManager {
 
     const player = room.players.find((p) => p.playerId === ctx.playerId);
     if (!player || player.ws !== ws) {
-      // Stale socket closed after reconnect took over
       return;
     }
 
@@ -134,7 +146,6 @@ export class RoomManager {
     if (connectedSlots.length === 0) {
       room.allDisconnectedAt = Date.now();
     } else if (room.hostSlot === player.slotIndex) {
-      // Automatic hostSlot migration to lowest connected slotIndex
       room.hostSlot = Math.min(...connectedSlots);
     }
 
@@ -149,7 +160,6 @@ export class RoomManager {
     const ctx = this.clients.get(ws);
     if (!ctx) return;
 
-    // Per-socket rate limit protection
     const now = Date.now();
     if (now - ctx.windowStartMs >= 1000) {
       ctx.windowStartMs = now;
@@ -195,6 +205,9 @@ export class RoomManager {
           serverTs: now,
         });
         break;
+      case C2S_TYPES.SUBSCRIBE_DASHBOARD:
+        this.handleSubscribeDashboard(ws, ctx, msg);
+        break;
       case C2S_TYPES.CREATE_ROOM:
         this.handleCreateRoom(ws, ctx, msg);
         break;
@@ -218,6 +231,47 @@ export class RoomManager {
     }
   }
 
+  handleSubscribeDashboard(ws, ctx, msg) {
+    if (msg.subscribe !== false) {
+      this.dashboardSubscribers.add(ws);
+      if (!ctx.roomCode) {
+        ctx.isDashboardOnly = true;
+      }
+      this.sendJson(ws, {
+        type: S2C_TYPES.LEADERBOARD_UPDATE,
+        ...this.leaderboard.getPayload(),
+      });
+    } else {
+      this.dashboardSubscribers.delete(ws);
+      ctx.isDashboardOnly = false;
+    }
+  }
+
+  broadcastLeaderboardUpdate(payload) {
+    const serialized = encodeMessage(S2C_TYPES.LEADERBOARD_UPDATE, payload);
+
+    for (const ws of this.dashboardSubscribers) {
+      if (ws.readyState === WS_OPEN && ws.bufferedAmount < ROOM_LIMITS.MAX_BUFFERED_BYTES) {
+        ws.send(serialized);
+      }
+    }
+
+    for (const room of this.rooms.values()) {
+      if (room.roomState !== 'COMPLETE') continue;
+      for (const p of room.players) {
+        if (
+          p.connected &&
+          p.ws &&
+          !this.dashboardSubscribers.has(p.ws) &&
+          p.ws.readyState === WS_OPEN &&
+          p.ws.bufferedAmount < ROOM_LIMITS.MAX_BUFFERED_BYTES
+        ) {
+          p.ws.send(serialized);
+        }
+      }
+    }
+  }
+
   generateRoomCode() {
     for (let attempt = 0; attempt < 256; attempt += 1) {
       let code = '';
@@ -231,6 +285,7 @@ export class RoomManager {
   }
 
   handleCreateRoom(ws, ctx, msg) {
+    ctx.isDashboardOnly = false;
     if (ctx.roomCode) {
       this.handleLeaveRoom(ws, ctx);
     }
@@ -253,6 +308,9 @@ export class RoomManager {
     const now = Date.now();
     const playerId = randomId(8);
     const reconnectToken = randomId(16);
+    const roleSeed =
+      msg.roleSeed !== undefined ? (Number(msg.roleSeed) >>> 0) : crypto.randomInt(1, 0x7fffffff);
+    const teamName = sanitizeTeamName(msg.teamName, msg.nickname);
 
     const hostPlayer = {
       playerId,
@@ -269,16 +327,23 @@ export class RoomManager {
 
     const room = {
       roomCode,
+      teamName,
+      roleSeed,
       roomState: 'LOBBY',
       solo: Boolean(msg.solo),
       hostSlot: 0,
       stage: 'PROLOGUE',
       debugStage: msg.debugStage ? normalizeStageId(msg.debugStage) : undefined,
       skipBriefing: Boolean(msg.skipBriefing),
+      usedDebugStage: Boolean(msg.debugStage),
+      usedSkipBriefing: Boolean(msg.skipBriefing),
+      initialPlayerCount: 1,
+      minConnectedPlayersAcrossStages: 1,
       windSeed: msg.windSeed,
       createdAt: now,
       completedAt: null,
       allDisconnectedAt: null,
+      lastCompletionSummary: null,
       players: [hostPlayer],
       sim: null,
     };
@@ -292,6 +357,7 @@ export class RoomManager {
   }
 
   handleJoinRoom(ws, ctx, msg) {
+    ctx.isDashboardOnly = false;
     const room = this.rooms.get(msg.roomCode);
     if (!room) {
       this.sendJson(
@@ -344,8 +410,7 @@ export class RoomManager {
 
         this.syncRoomInputs(room);
 
-        // Ordered mid-game state hydration across ALL v2.1 phases (MASTER_PLAN.md v2.1 §5.1):
-        // room_joined MUST be message #1 on the reconnecting socket before any roster/prompt broadcast.
+        // Ordered mid-game state hydration: room_joined MUST be message #1 on the reconnecting socket
         this.sendRoomJoined(ws, room, existing);
         this.broadcastRoster(room);
         if (room.sim) {
@@ -456,12 +521,18 @@ export class RoomManager {
       return;
     }
 
-    // In PLAYING or COMPLETE: permanently retire slot & invalidate token
     player.left = true;
     player.reconnectToken = null;
     player.disconnectedAt = Date.now();
 
     const connectedSlots = this.getConnectedSlots(room);
+    if (room.roomState === 'PLAYING') {
+      room.minConnectedPlayersAcrossStages = Math.min(
+        room.minConnectedPlayersAcrossStages,
+        connectedSlots.length
+      );
+    }
+
     if (connectedSlots.length === 0) {
       room.allDisconnectedAt = Date.now();
       if (room.roomState === 'COMPLETE' || room.players.every((p) => p.left)) {
@@ -536,10 +607,19 @@ export class RoomManager {
     const updatedCaller = room.players.find((p) => p.playerId === ctx.playerId);
     room.hostSlot = updatedCaller ? updatedCaller.slotIndex : 0;
 
+    if (msg.roleSeed !== undefined) {
+      room.roleSeed = Number(msg.roleSeed) >>> 0;
+    }
+    const hasDebugStage = Boolean(msg.debugStage || room.debugStage);
     const rawInitialStage = msg.debugStage || room.debugStage || 'PROLOGUE';
     const initialStage = normalizeStageId(rawInitialStage) || 'PROLOGUE';
     const windSeed = msg.windSeed ?? room.windSeed ?? 20261128;
     const skipBriefing = Boolean(msg.skipBriefing ?? room.skipBriefing);
+
+    room.usedDebugStage = Boolean(room.usedDebugStage || hasDebugStage);
+    room.usedSkipBriefing = Boolean(room.usedSkipBriefing || skipBriefing);
+    room.initialPlayerCount = room.players.length;
+    room.minConnectedPlayersAcrossStages = activePlayers.length;
 
     room.stage = initialStage;
     room.roomState = initialStage === 'COMPLETE' ? 'COMPLETE' : 'PLAYING';
@@ -549,6 +629,8 @@ export class RoomManager {
 
     room.sim = new GameSim({
       roomCode: room.roomCode,
+      teamName: room.teamName,
+      roleSeed: room.roleSeed,
       playerCount: room.players.length,
       initialStage,
       windSeed,
@@ -556,10 +638,12 @@ export class RoomManager {
       getConnectedSlots: () => this.getConnectedSlots(room),
       getPlayerNicknames: () => room.players.map((p) => p.nickname),
       getHostNickname: () => this.getHostNickname(room),
+      getTeamName: () => room.teamName,
       onEvent: (evt) => this.handleSimEvent(room, evt),
     });
 
     room.stage = room.sim.stage;
+    this.syncRoomInputs(room);
     this.broadcastRoster(room);
     this.emitStageEntryMessages(room);
   }
@@ -598,18 +682,36 @@ export class RoomManager {
     return slots.sort((a, b) => a - b);
   }
 
+  getPreviewDirsBySlot(room) {
+    const count = Math.max(1, room.solo ? 1 : Math.max(2, room.players.length));
+    const actualCount = room.roomState === 'LOBBY' ? count : Math.max(1, room.players.length);
+    const stage0 = computeStageRoleSchedule(actualCount, room.roleSeed)[0];
+    const out = {};
+    for (let s = 0; s < actualCount; s += 1) {
+      out[s] = [...(stage0[s] || [])];
+    }
+    return out;
+  }
+
   computeRoomDirections(room) {
-    const count = Math.max(1, room.players.length);
-    const stageId = room.stage || 'STAGE_1_1';
+    const rawCount = Math.max(1, room.players.length);
+    const effectiveCount =
+      room.roomState === 'LOBBY' && !room.solo ? Math.max(2, rawCount) : rawCount;
+    const stageId = room.roomState === 'LOBBY' ? 'STAGE_1_1' : room.stage || 'STAGE_1_1';
     const connectedSlots = this.getConnectedSlots(room);
-    const cacheKey = `${count}:${stageId}:${connectedSlots.join(',')}`;
+    const cacheKey = `${effectiveCount}:${room.roomState}:${room.roleSeed}:${stageId}:${connectedSlots.join(',')}`;
 
     if (room.cachedDirections && room.cachedDirections.key === cacheKey) {
       return room.cachedDirections;
     }
 
-    const assignedBySlot = getAssignedDirectionsBySlot(count, stageId);
-    const effectiveBySlot = getEffectiveDirections(count, stageId, connectedSlots);
+    const assignedBySlot = getAssignedDirectionsBySlot(effectiveCount, stageId, room.roleSeed);
+    const effectiveBySlot = getEffectiveDirections(
+      effectiveCount,
+      stageId,
+      connectedSlots,
+      room.roleSeed
+    );
     room.cachedDirections = { key: cacheKey, assignedBySlot, effectiveBySlot };
     return room.cachedDirections;
   }
@@ -618,22 +720,76 @@ export class RoomManager {
     if (!room.sim) return;
     const { effectiveBySlot } = this.computeRoomDirections(room);
     const combined = { UP: false, DOWN: false, LEFT: false, RIGHT: false };
+    const slotInputs = new Array(room.players.length).fill(0);
 
     for (const p of room.players) {
-      if (!p.connected || p.left) continue;
+      if (!p.connected || p.left) {
+        slotInputs[p.slotIndex] = 0;
+        continue;
+      }
       const allowed = effectiveBySlot[p.slotIndex] || [];
+      const masked = { UP: false, DOWN: false, LEFT: false, RIGHT: false };
       for (const dir of allowed) {
         if (p.inputDirs[dir]) {
+          masked[dir] = true;
           combined[dir] = true;
         }
       }
+      slotInputs[p.slotIndex] = encodeDirsBitmask(masked);
     }
-    room.sim.setActiveDirs(combined);
+
+    room.sim.setActiveInputs(combined, slotInputs);
+  }
+
+  finalizeRoomCompletion(room, rawPayload) {
+    if (room.lastCompletionSummary) {
+      return { summary: room.lastCompletionSummary, leaderboardPayload: null };
+    }
+
+    const baseSummary = rawPayload?.summary || room.sim?.getGameCompletePayload()?.summary || {};
+    const connectedNow = this.getConnectedSlots(room).length;
+    const minConnected = Math.min(room.minConnectedPlayersAcrossStages, Math.max(0, connectedNow));
+
+    const result = this.leaderboard.recordRunSyncWithAsyncFlush({
+      roomCode: room.roomCode,
+      teamName: room.teamName,
+      solo: room.solo,
+      initialPlayerCount: room.initialPlayerCount,
+      playerCount: room.players.length,
+      minConnectedPlayersAcrossStages: minConnected,
+      usedDebugStage: room.usedDebugStage,
+      usedSkipBriefing: room.usedSkipBriefing,
+      stagesCleared: baseSummary.stagesCleared ?? room.sim?.getStagesClearedCount() ?? 0,
+      playerNicknames: room.players.map((p) => p.nickname),
+      activePlayTimeMs: baseSummary.activePlayTimeMs ?? Math.round(room.sim?.activePlayTimeMs || 0),
+      totalHazardHits: baseSummary.totalHazardHits ?? (room.sim?.totalHazardHits || 0),
+    });
+
+    const enrichedSummary = {
+      ...baseSummary,
+      teamName: room.teamName,
+      eligibleForLeaderboard: result.eligible,
+      fastestRank: result.fastestRank,
+      leastHitsRank: result.leastHitsRank,
+    };
+    room.lastCompletionSummary = enrichedSummary;
+
+    return {
+      summary: enrichedSummary,
+      leaderboardPayload: result.recorded ? result.payload : null,
+    };
   }
 
   handleSimEvent(room, evt) {
     if (evt.type === 'stage_changed') {
       room.stage = evt.stage;
+      const connectedCount = this.getConnectedSlots(room).length;
+      if (ARCADE_STAGES.includes(evt.stage)) {
+        room.minConnectedPlayersAcrossStages = Math.min(
+          room.minConnectedPlayersAcrossStages,
+          connectedCount
+        );
+      }
       if (evt.stage === 'COMPLETE') {
         room.roomState = 'COMPLETE';
         room.completedAt = Date.now();
@@ -692,8 +848,12 @@ export class RoomManager {
       room.stage = 'COMPLETE';
       room.roomState = 'COMPLETE';
       room.completedAt = Date.now();
+      const { summary, leaderboardPayload } = this.finalizeRoomCompletion(room, evt.payload);
       this.broadcastRoster(room);
-      this.broadcastRoom(room, S2C_TYPES.GAME_COMPLETE, evt.payload);
+      this.broadcastRoom(room, S2C_TYPES.GAME_COMPLETE, { summary });
+      if (leaderboardPayload) {
+        this.broadcastLeaderboardUpdate(leaderboardPayload);
+      }
     }
   }
 
@@ -714,7 +874,14 @@ export class RoomManager {
       return;
     }
     if (room.stage === 'COMPLETE') {
-      this.broadcastRoom(room, S2C_TYPES.GAME_COMPLETE, room.sim.getGameCompletePayload());
+      const { summary, leaderboardPayload } = this.finalizeRoomCompletion(
+        room,
+        room.sim.getGameCompletePayload()
+      );
+      this.broadcastRoom(room, S2C_TYPES.GAME_COMPLETE, { summary });
+      if (leaderboardPayload) {
+        this.broadcastLeaderboardUpdate(leaderboardPayload);
+      }
     }
   }
 
@@ -751,9 +918,17 @@ export class RoomManager {
     }
 
     if (room.stage === 'COMPLETE' || room.roomState === 'COMPLETE') {
+      const { summary } = this.finalizeRoomCompletion(
+        room,
+        room.sim.getGameCompletePayload()
+      );
       this.sendJson(ws, {
         type: S2C_TYPES.GAME_COMPLETE,
-        ...room.sim.getGameCompletePayload(),
+        summary,
+      });
+      this.sendJson(ws, {
+        type: S2C_TYPES.LEADERBOARD_UPDATE,
+        ...this.leaderboard.getPayload(),
       });
     }
   }
@@ -767,7 +942,7 @@ export class RoomManager {
       connected: Boolean(p.connected && !p.left),
       assignedDirs:
         assignedBySlot[p.slotIndex] ||
-        getAssignedDirections(room.players.length, room.stage, p.slotIndex),
+        getAssignedDirections(room.players.length, room.stage, p.slotIndex, room.roleSeed),
       effectiveDirs: effectiveBySlot[p.slotIndex] || [],
     }));
   }
@@ -776,6 +951,9 @@ export class RoomManager {
     this.sendJson(ws, {
       type: S2C_TYPES.ROOM_JOINED,
       roomCode: room.roomCode,
+      teamName: room.teamName,
+      roleSeed: room.roleSeed,
+      previewDirsBySlot: this.getPreviewDirsBySlot(room),
       roomState: room.roomState,
       playerId: player.playerId,
       slotIndex: player.slotIndex,
@@ -790,6 +968,9 @@ export class RoomManager {
   broadcastRoster(room) {
     this.broadcastRoom(room, S2C_TYPES.ROOM_ROSTER, {
       roomCode: room.roomCode,
+      teamName: room.teamName,
+      roleSeed: room.roleSeed,
+      previewDirsBySlot: this.getPreviewDirsBySlot(room),
       roomState: room.roomState,
       hostSlot: room.hostSlot,
       solo: room.solo,
@@ -855,7 +1036,6 @@ export class RoomManager {
 
       for (const room of this.rooms.values()) {
         if (room.roomState === 'PLAYING' && room.sim && ARCADE_STAGES.includes(room.stage)) {
-          // Single JSON.stringify per room for 200P scalability
           const payload = room.sim.getSnapshotPayload();
           this.broadcastRoom(room, S2C_TYPES.STATE_SNAPSHOT, payload);
         }

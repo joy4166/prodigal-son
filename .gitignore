@@ -1,3 +1,7 @@
 node_modules/
 *.log
 .DS_Store
+EXPLAIN.md
+data/
+data/*.json
+data/*.tmp

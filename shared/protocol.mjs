@@ -1,5 +1,6 @@
 // shared/protocol.mjs
-// v2.1 WebSocket JSON protocol types, sanitizers, validators, and message builders.
+// v3.1 WebSocket JSON protocol types, sanitizers (nickname & teamName),
+// subscribe_dashboard & leaderboard_update schemas, and message validators.
 
 import {
   DIRS,
@@ -20,6 +21,7 @@ export const C2S_TYPES = Object.freeze({
   START_GAME: 'start_game',
   INPUT_STATE: 'input_state',
   SYNC_CONFIRM: 'sync_confirm',
+  SUBSCRIBE_DASHBOARD: 'subscribe_dashboard',
   PING: 'ping',
 });
 
@@ -32,6 +34,7 @@ export const S2C_TYPES = Object.freeze({
   FX_EVENT: 'fx_event',
   COMIC_STATE: 'comic_state',
   GAME_COMPLETE: 'game_complete',
+  LEADERBOARD_UPDATE: 'leaderboard_update',
   ERROR: 'error',
   PONG: 'pong',
 });
@@ -58,7 +61,7 @@ export const SPEAKERS = Object.freeze([
   'SYSTEM',
 ]);
 
-export const WAYPOINT_KINDS = Object.freeze(['switch', 'checkpoint', 'goal']);
+export const WAYPOINT_KINDS = Object.freeze(['switch', 'timed_switch', 'checkpoint', 'goal']);
 
 // 혼동되기 쉬운 문자(0/O, 1/I)를 제외한 4자리 영숫자 알파벳 (입장 시에는 모든 영숫자 4자리 허용)
 export const ROOM_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -72,6 +75,20 @@ export function sanitizeNickname(raw, fallbackSlot = 0) {
     .trim()
     .slice(0, 12);
   return cleaned.length > 0 ? cleaned : `순례자${fallbackSlot + 1}`;
+}
+
+export function sanitizeTeamName(raw, fallbackNickname = '순례자1') {
+  if (typeof raw === 'string') {
+    const cleaned = raw
+      .replace(/[\u0000-\u001F\u007F<>]/g, '')
+      .trim()
+      .slice(0, 16);
+    if (cleaned.length > 0) {
+      return cleaned;
+    }
+  }
+  const hostClean = sanitizeNickname(fallbackNickname, 0).slice(0, 13);
+  return `${hostClean} 팀`.slice(0, 16);
 }
 
 export function normalizeRoomCode(raw) {
@@ -113,6 +130,18 @@ function isValidWaypoint(wp) {
   );
 }
 
+function isValidLeaderboardEntry(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
+  return (
+    typeof entry.teamName === 'string' &&
+    entry.teamName.length > 0 &&
+    entry.teamName.length <= 16 &&
+    Number.isFinite(entry.activePlayTimeMs) &&
+    Number.isFinite(entry.totalHazardHits) &&
+    Number.isInteger(entry.playerCount)
+  );
+}
+
 /**
  * 클라이언트 -> 서버(C2S) 메시지 스키마 검증 및 정규화
  */
@@ -143,6 +172,13 @@ export function validateClientMessage(msg) {
           error: '닉네임 형식이 올바르지 않습니다.',
         };
       }
+      if (msg.teamName !== undefined && msg.teamName !== null && typeof msg.teamName !== 'string') {
+        return {
+          ok: false,
+          code: ERROR_CODES.INVALID_PAYLOAD,
+          error: '팀 이름 형식이 올바르지 않습니다.',
+        };
+      }
       let debugStage;
       if (msg.debugStage !== undefined && msg.debugStage !== null) {
         debugStage = normalizeStageId(msg.debugStage);
@@ -161,15 +197,25 @@ export function validateClientMessage(msg) {
           error: '유효하지 않은 windSeed 값입니다.',
         };
       }
+      if (msg.roleSeed !== undefined && msg.roleSeed !== null && !Number.isFinite(Number(msg.roleSeed))) {
+        return {
+          ok: false,
+          code: ERROR_CODES.INVALID_PAYLOAD,
+          error: '유효하지 않은 roleSeed 값입니다.',
+        };
+      }
+      const nickname = sanitizeNickname(msg.nickname ?? '', 0);
       return {
         ok: true,
         value: {
           type,
-          nickname: sanitizeNickname(msg.nickname ?? '', 0),
+          nickname,
+          teamName: sanitizeTeamName(msg.teamName, nickname),
           solo: Boolean(msg.solo),
           debugStage,
           skipBriefing: Boolean(msg.skipBriefing),
           windSeed: msg.windSeed !== undefined && msg.windSeed !== null ? Number(msg.windSeed) : undefined,
+          roleSeed: msg.roleSeed !== undefined && msg.roleSeed !== null ? (Number(msg.roleSeed) >>> 0) : undefined,
         },
       };
     }
@@ -196,9 +242,10 @@ export function validateClientMessage(msg) {
           type,
           roomCode,
           nickname: sanitizeNickname(msg.nickname ?? '', 0),
-          reconnectToken: typeof msg.reconnectToken === 'string' && msg.reconnectToken.trim()
-            ? msg.reconnectToken.trim()
-            : undefined,
+          reconnectToken:
+            typeof msg.reconnectToken === 'string' && msg.reconnectToken.trim()
+              ? msg.reconnectToken.trim()
+              : undefined,
         },
       };
     }
@@ -226,6 +273,13 @@ export function validateClientMessage(msg) {
           error: '유효하지 않은 windSeed 값입니다.',
         };
       }
+      if (msg.roleSeed !== undefined && msg.roleSeed !== null && !Number.isFinite(Number(msg.roleSeed))) {
+        return {
+          ok: false,
+          code: ERROR_CODES.INVALID_PAYLOAD,
+          error: '유효하지 않은 roleSeed 값입니다.',
+        };
+      }
       return {
         ok: true,
         value: {
@@ -233,6 +287,7 @@ export function validateClientMessage(msg) {
           debugStage,
           skipBriefing: msg.skipBriefing !== undefined ? Boolean(msg.skipBriefing) : undefined,
           windSeed: msg.windSeed !== undefined && msg.windSeed !== null ? Number(msg.windSeed) : undefined,
+          roleSeed: msg.roleSeed !== undefined && msg.roleSeed !== null ? (Number(msg.roleSeed) >>> 0) : undefined,
         },
       };
     }
@@ -270,6 +325,23 @@ export function validateClientMessage(msg) {
         value: {
           type,
           promptId: normalizedPrompt,
+        },
+      };
+    }
+
+    case C2S_TYPES.SUBSCRIBE_DASHBOARD: {
+      if (msg.subscribe !== undefined && typeof msg.subscribe !== 'boolean') {
+        return {
+          ok: false,
+          code: ERROR_CODES.INVALID_PAYLOAD,
+          error: 'subscribe 필드는 불리언이어야 합니다.',
+        };
+      }
+      return {
+        ok: true,
+        value: {
+          type,
+          subscribe: msg.subscribe === undefined ? true : Boolean(msg.subscribe),
         },
       };
     }
@@ -335,6 +407,13 @@ export function validateServerMessage(msg) {
       if (typeof msg.reconnectToken !== 'string' || !msg.reconnectToken) {
         return { ok: false, error: 'Missing reconnectToken' };
       }
+      if (typeof msg.teamName !== 'string' || msg.teamName.length === 0 || msg.teamName.length > 16) {
+        return { ok: false, error: 'Invalid teamName on room_joined' };
+      }
+      if (!Number.isInteger(msg.roleSeed)) return { ok: false, error: 'Invalid roleSeed on room_joined' };
+      if (!msg.previewDirsBySlot || typeof msg.previewDirsBySlot !== 'object') {
+        return { ok: false, error: 'Missing previewDirsBySlot on room_joined' };
+      }
       if (!isCanonicalStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
       if (!Array.isArray(msg.players)) return { ok: false, error: 'Invalid players array' };
       return { ok: true };
@@ -343,6 +422,13 @@ export function validateServerMessage(msg) {
       if (!isValidRoomCode(msg.roomCode)) return { ok: false, error: 'Invalid roomCode' };
       if (!ROOM_STATES.includes(msg.roomState)) return { ok: false, error: 'Invalid roomState' };
       if (!Number.isInteger(msg.hostSlot)) return { ok: false, error: 'Invalid hostSlot' };
+      if (typeof msg.teamName !== 'string' || msg.teamName.length === 0 || msg.teamName.length > 16) {
+        return { ok: false, error: 'Invalid teamName on room_roster' };
+      }
+      if (!Number.isInteger(msg.roleSeed)) return { ok: false, error: 'Invalid roleSeed on room_roster' };
+      if (!msg.previewDirsBySlot || typeof msg.previewDirsBySlot !== 'object') {
+        return { ok: false, error: 'Missing previewDirsBySlot on room_roster' };
+      }
       if (!isCanonicalStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
       if (!Array.isArray(msg.players)) return { ok: false, error: 'Invalid players array' };
       return { ok: true };
@@ -351,6 +437,12 @@ export function validateServerMessage(msg) {
       if (!isCanonicalStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
       if (!SIM_PHASES.includes(msg.phase)) return { ok: false, error: 'Invalid phase' };
       if (typeof msg.stageTitle !== 'string') return { ok: false, error: 'Missing stageTitle' };
+      if (msg.teamName !== undefined && typeof msg.teamName !== 'string') {
+        return { ok: false, error: 'Invalid stage_init.teamName' };
+      }
+      if (msg.roleSeed !== undefined && !Number.isInteger(msg.roleSeed)) {
+        return { ok: false, error: 'Invalid stage_init.roleSeed' };
+      }
       if (msg.briefing !== undefined && msg.briefing !== null) {
         if (
           typeof msg.briefing !== 'object' ||
@@ -379,6 +471,27 @@ export function validateServerMessage(msg) {
       if (msg.prodigal.z !== undefined && (typeof msg.prodigal.z !== 'number' || !Number.isFinite(msg.prodigal.z))) {
         return { ok: false, error: 'Invalid prodigal.z' };
       }
+      if (msg.prodigal.hidden !== undefined && typeof msg.prodigal.hidden !== 'boolean') {
+        return { ok: false, error: 'Invalid prodigal.hidden' };
+      }
+      if (msg.prodigal.sliding !== undefined && typeof msg.prodigal.sliding !== 'boolean') {
+        return { ok: false, error: 'Invalid prodigal.sliding' };
+      }
+      if (
+        !msg.prodigal.tugOfWar ||
+        typeof msg.prodigal.tugOfWar.x !== 'boolean' ||
+        typeof msg.prodigal.tugOfWar.y !== 'boolean'
+      ) {
+        return { ok: false, error: 'Invalid prodigal.tugOfWar' };
+      }
+      if (!Array.isArray(msg.slotInputs)) {
+        return { ok: false, error: 'Missing slotInputs array' };
+      }
+      for (const mask of msg.slotInputs) {
+        if (!Number.isInteger(mask) || mask < 0 || mask > 15) {
+          return { ok: false, error: `Invalid slotInputs mask: ${mask}` };
+        }
+      }
       if (!isValidWaypoint(msg.waypoint)) return { ok: false, error: 'Invalid waypoint' };
       if (!isValidWaypoint(msg.objectiveWaypoint)) return { ok: false, error: 'Invalid objectiveWaypoint' };
       if (!Array.isArray(msg.entities)) return { ok: false, error: 'Invalid entities array' };
@@ -392,13 +505,32 @@ export function validateServerMessage(msg) {
           return { ok: false, error: 'Snapshots must transmit 1-byte tagIdx, never raw guilt strings' };
         }
       }
-      if (msg.shockwaves !== undefined) {
-        if (!Array.isArray(msg.shockwaves)) return { ok: false, error: 'Invalid shockwaves array' };
-        for (const sw of msg.shockwaves) {
-          if (typeof sw?.x !== 'number' || typeof sw?.y !== 'number' || typeof sw?.r !== 'number') {
-            return { ok: false, error: 'Invalid shockwave entry' };
+      if (msg.hordeShadows !== undefined) {
+        if (!Array.isArray(msg.hordeShadows) || msg.hordeShadows.length % 4 !== 0) {
+          return { ok: false, error: 'hordeShadows must be a stride-4 integer array' };
+        }
+        for (let i = 0; i < msg.hordeShadows.length; i += 4) {
+          const tagIdx = msg.hordeShadows[i + 2];
+          if (!Number.isInteger(tagIdx) || tagIdx < 0 || tagIdx >= SHADOW_GUILT_TAGS.length) {
+            return { ok: false, error: `Invalid hordeShadows tagIdx: ${tagIdx}` };
           }
         }
+      }
+      if (msg.gracePath !== undefined && msg.gracePath !== null) {
+        if (
+          typeof msg.gracePath !== 'object' ||
+          typeof msg.gracePath.topX !== 'number' ||
+          typeof msg.gracePath.bottomY !== 'number' ||
+          typeof msg.gracePath.width !== 'number'
+        ) {
+          return { ok: false, error: 'Invalid gracePath object' };
+        }
+      }
+      if (
+        msg.dawnWaveProgress !== undefined &&
+        (typeof msg.dawnWaveProgress !== 'number' || msg.dawnWaveProgress < 0 || msg.dawnWaveProgress > 1)
+      ) {
+        return { ok: false, error: 'Invalid dawnWaveProgress' };
       }
       if (msg.climaxBeat !== undefined && ![0, 1, 2, 3, 4].includes(msg.climaxBeat)) {
         return { ok: false, error: `Invalid climaxBeat: ${msg.climaxBeat}` };
@@ -447,6 +579,21 @@ export function validateServerMessage(msg) {
 
     case S2C_TYPES.GAME_COMPLETE:
       if (!msg.summary || typeof msg.summary !== 'object') return { ok: false, error: 'Missing summary' };
+      return { ok: true };
+
+    case S2C_TYPES.LEADERBOARD_UPDATE:
+      if (!Array.isArray(msg.fastest) || !msg.fastest.every(isValidLeaderboardEntry)) {
+        return { ok: false, error: 'Invalid leaderboard_update.fastest' };
+      }
+      if (!Array.isArray(msg.leastHits) || !msg.leastHits.every(isValidLeaderboardEntry)) {
+        return { ok: false, error: 'Invalid leaderboard_update.leastHits' };
+      }
+      if (!Number.isInteger(msg.totalClears) || msg.totalClears < 0) {
+        return { ok: false, error: 'Invalid leaderboard_update.totalClears' };
+      }
+      if (typeof msg.updatedAt !== 'string') {
+        return { ok: false, error: 'Missing leaderboard_update.updatedAt' };
+      }
       return { ok: true };
 
     case S2C_TYPES.ERROR:

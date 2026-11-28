@@ -1,6 +1,8 @@
 // server/room-manager.mjs
 // Manages up to 80 concurrent cooperative/solo rooms, single 30Hz master simulation loop,
-// 20Hz single-stringify broadcast, hostSlot auto-migration, reconnect hydration, and GC.
+// 20Hz single-stringify broadcast, 8-substage role rotation, hostSlot auto-migration,
+// full-phase reconnect hydration (including STAGE_BRIEFING, PROLOGUE_DEPOSIT_SHOWCASE,
+// STAGE2_MIRAGE_CLIMAX, REPENTANCE_PROMPT, COMPLETE), and room GC.
 
 import crypto from 'node:crypto';
 import {
@@ -13,6 +15,7 @@ import {
   getAssignedDirections,
   getAssignedDirectionsBySlot,
   getEffectiveDirections,
+  normalizeStageId,
 } from '../shared/constants.mjs';
 import {
   C2S_TYPES,
@@ -131,7 +134,7 @@ export class RoomManager {
     if (connectedSlots.length === 0) {
       room.allDisconnectedAt = Date.now();
     } else if (room.hostSlot === player.slotIndex) {
-      // Automatic hostSlot migration to lowest connected slotIndex (MASTER_PLAN.md §5.3)
+      // Automatic hostSlot migration to lowest connected slotIndex
       room.hostSlot = Math.min(...connectedSlots);
     }
 
@@ -146,7 +149,7 @@ export class RoomManager {
     const ctx = this.clients.get(ws);
     if (!ctx) return;
 
-    // Per-socket rate limit protection (MASTER_PLAN.md §7.1)
+    // Per-socket rate limit protection
     const now = Date.now();
     if (now - ctx.windowStartMs >= 1000) {
       ctx.windowStartMs = now;
@@ -270,7 +273,8 @@ export class RoomManager {
       solo: Boolean(msg.solo),
       hostSlot: 0,
       stage: 'PROLOGUE',
-      debugStage: msg.debugStage,
+      debugStage: msg.debugStage ? normalizeStageId(msg.debugStage) : undefined,
+      skipBriefing: Boolean(msg.skipBriefing),
       windSeed: msg.windSeed,
       createdAt: now,
       completedAt: null,
@@ -300,7 +304,7 @@ export class RoomManager {
       return;
     }
 
-    // 1. Check valid reconnectToken FIRST (exempt from ALREADY_STARTED per MASTER_PLAN.md §5.3)
+    // 1. Check valid reconnectToken FIRST (exempt from ALREADY_STARTED)
     if (msg.reconnectToken) {
       const existing = room.players.find(
         (p) => !p.left && p.reconnectToken && p.reconnectToken === msg.reconnectToken
@@ -309,7 +313,6 @@ export class RoomManager {
         if (ctx.roomCode && (ctx.roomCode !== room.roomCode || ctx.playerId !== existing.playerId)) {
           this.handleLeaveRoom(ws, ctx);
         }
-        // Detach previous socket if still lingering
         if (existing.ws && existing.ws !== ws) {
           const oldWs = existing.ws;
           const oldCtx = this.clients.get(oldWs);
@@ -340,13 +343,19 @@ export class RoomManager {
         ctx.playerId = existing.playerId;
 
         this.syncRoomInputs(room);
-        if (room.sim) {
-          room.sim.onConnectionsChanged();
-        }
 
-        // Ordered mid-game state hydration (MASTER_PLAN.md §5.3)
+        // Ordered mid-game state hydration across ALL v2.1 phases (MASTER_PLAN.md v2.1 §5.1):
+        // room_joined MUST be message #1 on the reconnecting socket before any roster/prompt broadcast.
         this.sendRoomJoined(ws, room, existing);
         this.broadcastRoster(room);
+        if (room.sim) {
+          room.reconnectingWs = ws;
+          try {
+            room.sim.onConnectionsChanged();
+          } finally {
+            room.reconnectingWs = null;
+          }
+        }
         this.hydrateReconnectedClient(ws, room);
         return;
       }
@@ -435,7 +444,6 @@ export class RoomManager {
         this.rooms.delete(room.roomCode);
         return;
       }
-      // Compact lobby slot indices 0..n-1 so role matrix stays contiguous
       room.players.forEach((p, newSlot) => {
         p.slotIndex = newSlot;
       });
@@ -469,6 +477,14 @@ export class RoomManager {
       room.sim.onConnectionsChanged();
     }
     this.broadcastRoster(room);
+  }
+
+  getHostNickname(room) {
+    const host =
+      room.players.find((p) => p.slotIndex === room.hostSlot && !p.left) ||
+      room.players.find((p) => !p.left) ||
+      room.players[0];
+    return host?.nickname || '방장';
   }
 
   handleStartGame(ws, ctx, msg) {
@@ -520,8 +536,10 @@ export class RoomManager {
     const updatedCaller = room.players.find((p) => p.playerId === ctx.playerId);
     room.hostSlot = updatedCaller ? updatedCaller.slotIndex : 0;
 
-    const initialStage = msg.debugStage || room.debugStage || 'PROLOGUE';
+    const rawInitialStage = msg.debugStage || room.debugStage || 'PROLOGUE';
+    const initialStage = normalizeStageId(rawInitialStage) || 'PROLOGUE';
     const windSeed = msg.windSeed ?? room.windSeed ?? 20261128;
+    const skipBriefing = Boolean(msg.skipBriefing ?? room.skipBriefing);
 
     room.stage = initialStage;
     room.roomState = initialStage === 'COMPLETE' ? 'COMPLETE' : 'PLAYING';
@@ -534,11 +552,14 @@ export class RoomManager {
       playerCount: room.players.length,
       initialStage,
       windSeed,
+      skipBriefing,
       getConnectedSlots: () => this.getConnectedSlots(room),
       getPlayerNicknames: () => room.players.map((p) => p.nickname),
+      getHostNickname: () => this.getHostNickname(room),
       onEvent: (evt) => this.handleSimEvent(room, evt),
     });
 
+    room.stage = room.sim.stage;
     this.broadcastRoster(room);
     this.emitStageEntryMessages(room);
   }
@@ -579,7 +600,7 @@ export class RoomManager {
 
   computeRoomDirections(room) {
     const count = Math.max(1, room.players.length);
-    const stageId = room.stage || 'STAGE_1';
+    const stageId = room.stage || 'STAGE_1_1';
     const connectedSlots = this.getConnectedSlots(room);
     const cacheKey = `${count}:${stageId}:${connectedSlots.join(',')}`;
 
@@ -624,6 +645,31 @@ export class RoomManager {
       this.syncRoomInputs(room);
       this.broadcastRoster(room);
       this.emitStageEntryMessages(room);
+      return;
+    }
+
+    if (evt.type === 'briefing_progress') {
+      if (ARCADE_STAGES.includes(room.stage)) {
+        const { assignedBySlot, effectiveBySlot } = this.computeRoomDirections(room);
+        this.broadcastRoom(
+          room,
+          S2C_TYPES.STAGE_INIT,
+          room.sim.getStageInitPayload(assignedBySlot, effectiveBySlot)
+        );
+      }
+      return;
+    }
+
+    if (evt.type === 'briefing_completed') {
+      if (ARCADE_STAGES.includes(room.stage)) {
+        const { assignedBySlot, effectiveBySlot } = this.computeRoomDirections(room);
+        this.broadcastRoom(
+          room,
+          S2C_TYPES.STAGE_INIT,
+          room.sim.getStageInitPayload(assignedBySlot, effectiveBySlot)
+        );
+        this.broadcastRoom(room, S2C_TYPES.STATE_SNAPSHOT, room.sim.getSnapshotPayload());
+      }
       return;
     }
 
@@ -719,7 +765,9 @@ export class RoomManager {
       slotIndex: p.slotIndex,
       nickname: p.nickname,
       connected: Boolean(p.connected && !p.left),
-      assignedDirs: assignedBySlot[p.slotIndex] || getAssignedDirections(room.players.length, room.stage, p.slotIndex),
+      assignedDirs:
+        assignedBySlot[p.slotIndex] ||
+        getAssignedDirections(room.players.length, room.stage, p.slotIndex),
       effectiveDirs: effectiveBySlot[p.slotIndex] || [],
     }));
   }
@@ -753,6 +801,9 @@ export class RoomManager {
   broadcastRoom(room, type, payload) {
     const serialized = encodeMessage(type, payload);
     for (const p of room.players) {
+      if (room.reconnectingWs && p.ws === room.reconnectingWs) {
+        continue;
+      }
       if (
         p.connected &&
         p.ws &&
@@ -778,7 +829,6 @@ export class RoomManager {
       const driftMs = Math.max(0, Number(nowNs - this.nextSimTickNs) / 1_000_000);
       this.lastSimTickNs = nowNs;
 
-      // Advance target without spiral-of-death catchup bursts
       this.nextSimTickNs += this.tickIntervalNs;
       if (nowNs - this.nextSimTickNs > this.tickIntervalNs) {
         this.nextSimTickNs = nowNs + this.tickIntervalNs;
@@ -805,7 +855,7 @@ export class RoomManager {
 
       for (const room of this.rooms.values()) {
         if (room.roomState === 'PLAYING' && room.sim && ARCADE_STAGES.includes(room.stage)) {
-          // Single JSON.stringify per room for 200P scalability (MASTER_PLAN.md §7.1)
+          // Single JSON.stringify per room for 200P scalability
           const payload = room.sim.getSnapshotPayload();
           this.broadcastRoom(room, S2C_TYPES.STATE_SNAPSHOT, payload);
         }

@@ -1,13 +1,16 @@
 // shared/protocol.mjs
-// WebSocket JSON protocol types, sanitizers, validators, and message builders.
+// v2.1 WebSocket JSON protocol types, sanitizers, validators, and message builders.
 
 import {
   DIRS,
   ROOM_STATES,
+  SHADOW_GUILT_TAGS,
   SIM_PHASES,
   STAGES,
   VALID_FX_EVENTS,
   VALID_PROMPT_IDS,
+  normalizePromptId,
+  normalizeStageId,
 } from './constants.mjs';
 
 export const C2S_TYPES = Object.freeze({
@@ -55,6 +58,8 @@ export const SPEAKERS = Object.freeze([
   'SYSTEM',
 ]);
 
+export const WAYPOINT_KINDS = Object.freeze(['switch', 'checkpoint', 'goal']);
+
 // 혼동되기 쉬운 문자(0/O, 1/I)를 제외한 4자리 영숫자 알파벳 (입장 시에는 모든 영숫자 4자리 허용)
 export const ROOM_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
@@ -89,7 +94,23 @@ export function normalizeDirs(rawDirs) {
 }
 
 export function isValidStage(stage) {
+  return typeof stage === 'string' && normalizeStageId(stage) !== null;
+}
+
+export function isCanonicalStage(stage) {
   return typeof stage === 'string' && STAGES.includes(stage);
+}
+
+function isValidWaypoint(wp) {
+  if (wp === null || wp === undefined) return true;
+  if (typeof wp !== 'object' || Array.isArray(wp)) return false;
+  return (
+    typeof wp.x === 'number' &&
+    Number.isFinite(wp.x) &&
+    typeof wp.y === 'number' &&
+    Number.isFinite(wp.y) &&
+    WAYPOINT_KINDS.includes(wp.kind)
+  );
 }
 
 /**
@@ -122,12 +143,16 @@ export function validateClientMessage(msg) {
           error: '닉네임 형식이 올바르지 않습니다.',
         };
       }
-      if (msg.debugStage !== undefined && msg.debugStage !== null && !isValidStage(msg.debugStage)) {
-        return {
-          ok: false,
-          code: ERROR_CODES.INVALID_PAYLOAD,
-          error: '유효하지 않은 debugStage 값입니다.',
-        };
+      let debugStage;
+      if (msg.debugStage !== undefined && msg.debugStage !== null) {
+        debugStage = normalizeStageId(msg.debugStage);
+        if (!debugStage) {
+          return {
+            ok: false,
+            code: ERROR_CODES.INVALID_PAYLOAD,
+            error: '유효하지 않은 debugStage 값입니다.',
+          };
+        }
       }
       if (msg.windSeed !== undefined && msg.windSeed !== null && !Number.isFinite(Number(msg.windSeed))) {
         return {
@@ -142,7 +167,8 @@ export function validateClientMessage(msg) {
           type,
           nickname: sanitizeNickname(msg.nickname ?? '', 0),
           solo: Boolean(msg.solo),
-          debugStage: msg.debugStage || undefined,
+          debugStage,
+          skipBriefing: Boolean(msg.skipBriefing),
           windSeed: msg.windSeed !== undefined && msg.windSeed !== null ? Number(msg.windSeed) : undefined,
         },
       };
@@ -182,12 +208,16 @@ export function validateClientMessage(msg) {
     }
 
     case C2S_TYPES.START_GAME: {
-      if (msg.debugStage !== undefined && msg.debugStage !== null && !isValidStage(msg.debugStage)) {
-        return {
-          ok: false,
-          code: ERROR_CODES.INVALID_PAYLOAD,
-          error: '유효하지 않은 debugStage 값입니다.',
-        };
+      let debugStage;
+      if (msg.debugStage !== undefined && msg.debugStage !== null) {
+        debugStage = normalizeStageId(msg.debugStage);
+        if (!debugStage) {
+          return {
+            ok: false,
+            code: ERROR_CODES.INVALID_PAYLOAD,
+            error: '유효하지 않은 debugStage 값입니다.',
+          };
+        }
       }
       if (msg.windSeed !== undefined && msg.windSeed !== null && !Number.isFinite(Number(msg.windSeed))) {
         return {
@@ -200,7 +230,8 @@ export function validateClientMessage(msg) {
         ok: true,
         value: {
           type,
-          debugStage: msg.debugStage || undefined,
+          debugStage,
+          skipBriefing: msg.skipBriefing !== undefined ? Boolean(msg.skipBriefing) : undefined,
           windSeed: msg.windSeed !== undefined && msg.windSeed !== null ? Number(msg.windSeed) : undefined,
         },
       };
@@ -226,7 +257,8 @@ export function validateClientMessage(msg) {
     }
 
     case C2S_TYPES.SYNC_CONFIRM: {
-      if (typeof msg.promptId !== 'string' || !VALID_PROMPT_IDS.includes(msg.promptId)) {
+      const normalizedPrompt = normalizePromptId(msg.promptId);
+      if (!normalizedPrompt) {
         return {
           ok: false,
           code: ERROR_CODES.INVALID_PAYLOAD,
@@ -237,7 +269,7 @@ export function validateClientMessage(msg) {
         ok: true,
         value: {
           type,
-          promptId: msg.promptId,
+          promptId: normalizedPrompt,
         },
       };
     }
@@ -303,7 +335,7 @@ export function validateServerMessage(msg) {
       if (typeof msg.reconnectToken !== 'string' || !msg.reconnectToken) {
         return { ok: false, error: 'Missing reconnectToken' };
       }
-      if (!isValidStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
+      if (!isCanonicalStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
       if (!Array.isArray(msg.players)) return { ok: false, error: 'Invalid players array' };
       return { ok: true };
 
@@ -311,24 +343,66 @@ export function validateServerMessage(msg) {
       if (!isValidRoomCode(msg.roomCode)) return { ok: false, error: 'Invalid roomCode' };
       if (!ROOM_STATES.includes(msg.roomState)) return { ok: false, error: 'Invalid roomState' };
       if (!Number.isInteger(msg.hostSlot)) return { ok: false, error: 'Invalid hostSlot' };
-      if (!isValidStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
+      if (!isCanonicalStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
       if (!Array.isArray(msg.players)) return { ok: false, error: 'Invalid players array' };
       return { ok: true };
 
     case S2C_TYPES.STAGE_INIT:
-      if (!isValidStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
+      if (!isCanonicalStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
       if (!SIM_PHASES.includes(msg.phase)) return { ok: false, error: 'Invalid phase' };
       if (typeof msg.stageTitle !== 'string') return { ok: false, error: 'Missing stageTitle' };
+      if (msg.briefing !== undefined && msg.briefing !== null) {
+        if (
+          typeof msg.briefing !== 'object' ||
+          typeof msg.briefing.objective !== 'string' ||
+          typeof msg.briefing.warning !== 'string' ||
+          !VALID_PROMPT_IDS.includes(msg.briefing.promptId)
+        ) {
+          return { ok: false, error: 'Invalid stage_init.briefing' };
+        }
+      }
+      if (msg.confirmedSlots !== undefined && !Array.isArray(msg.confirmedSlots)) {
+        return { ok: false, error: 'Invalid stage_init.confirmedSlots' };
+      }
+      if (msg.requiredCount !== undefined && !Number.isInteger(msg.requiredCount)) {
+        return { ok: false, error: 'Invalid stage_init.requiredCount' };
+      }
       return { ok: true };
 
     case S2C_TYPES.STATE_SNAPSHOT:
       if (!Number.isInteger(msg.tick)) return { ok: false, error: 'Invalid tick' };
-      if (!isValidStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
+      if (!isCanonicalStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
       if (!SIM_PHASES.includes(msg.phase)) return { ok: false, error: 'Invalid phase' };
       if (!msg.prodigal || typeof msg.prodigal.x !== 'number' || typeof msg.prodigal.y !== 'number') {
         return { ok: false, error: 'Invalid prodigal state' };
       }
+      if (msg.prodigal.z !== undefined && (typeof msg.prodigal.z !== 'number' || !Number.isFinite(msg.prodigal.z))) {
+        return { ok: false, error: 'Invalid prodigal.z' };
+      }
+      if (!isValidWaypoint(msg.waypoint)) return { ok: false, error: 'Invalid waypoint' };
+      if (!isValidWaypoint(msg.objectiveWaypoint)) return { ok: false, error: 'Invalid objectiveWaypoint' };
       if (!Array.isArray(msg.entities)) return { ok: false, error: 'Invalid entities array' };
+      for (const ent of msg.entities) {
+        if (ent.tagIdx !== undefined) {
+          if (!Number.isInteger(ent.tagIdx) || ent.tagIdx < 0 || ent.tagIdx >= SHADOW_GUILT_TAGS.length) {
+            return { ok: false, error: `Invalid entity.tagIdx: ${ent.tagIdx}` };
+          }
+        }
+        if (ent.guiltTag !== undefined || ent.tagText !== undefined) {
+          return { ok: false, error: 'Snapshots must transmit 1-byte tagIdx, never raw guilt strings' };
+        }
+      }
+      if (msg.shockwaves !== undefined) {
+        if (!Array.isArray(msg.shockwaves)) return { ok: false, error: 'Invalid shockwaves array' };
+        for (const sw of msg.shockwaves) {
+          if (typeof sw?.x !== 'number' || typeof sw?.y !== 'number' || typeof sw?.r !== 'number') {
+            return { ok: false, error: 'Invalid shockwave entry' };
+          }
+        }
+      }
+      if (msg.climaxBeat !== undefined && ![0, 1, 2, 3, 4].includes(msg.climaxBeat)) {
+        return { ok: false, error: `Invalid climaxBeat: ${msg.climaxBeat}` };
+      }
       for (const dir of DIRS) {
         if (typeof msg.activeDirs?.[dir] !== 'boolean') {
           return { ok: false, error: `Missing activeDirs.${dir}` };
@@ -353,7 +427,20 @@ export function validateServerMessage(msg) {
         return { ok: false, error: 'Invalid comic sequence' };
       }
       if (![0, 1, 2, 3].includes(msg.cutIndex)) return { ok: false, error: 'Invalid cutIndex' };
-      if (!VALID_PROMPT_IDS.includes(msg.promptId)) return { ok: false, error: 'Invalid promptId' };
+      if (typeof msg.promptActive !== 'boolean') return { ok: false, error: 'Missing promptActive boolean' };
+      if (msg.promptActive === false || msg.phase === 'PROLOGUE_DEPOSIT_SHOWCASE') {
+        if (msg.promptId !== null) {
+          return { ok: false, error: 'Showcase comic_state must have promptId: null' };
+        }
+      } else if (!VALID_PROMPT_IDS.includes(msg.promptId)) {
+        return { ok: false, error: `Invalid promptId: ${msg.promptId}` };
+      }
+      if (msg.showcaseTimerMs !== undefined && typeof msg.showcaseTimerMs !== 'number') {
+        return { ok: false, error: 'Invalid showcaseTimerMs' };
+      }
+      if (msg.wealth !== undefined && typeof msg.wealth !== 'number') {
+        return { ok: false, error: 'Invalid wealth' };
+      }
       if (!Array.isArray(msg.confirmedSlots)) return { ok: false, error: 'Invalid confirmedSlots' };
       if (!Number.isInteger(msg.requiredCount)) return { ok: false, error: 'Invalid requiredCount' };
       return { ok: true };

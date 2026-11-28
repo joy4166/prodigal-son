@@ -188,12 +188,13 @@ export class GameNet {
     this.connect();
   }
 
-  createRoom({ nickname, solo = false, debugStage, windSeed }) {
+  createRoom({ nickname, solo = false, debugStage, windSeed, skipBriefing }) {
     this.intentionalLeave = false;
     this.clearStoredSession();
     const payload = { nickname, solo: Boolean(solo) };
     if (debugStage) payload.debugStage = debugStage;
     if (windSeed !== undefined && windSeed !== null) payload.windSeed = Number(windSeed);
+    if (skipBriefing) payload.skipBriefing = true;
     this.send(C2S_TYPES.CREATE_ROOM, payload);
   }
 
@@ -205,10 +206,11 @@ export class GameNet {
     this.send(C2S_TYPES.JOIN_ROOM, payload);
   }
 
-  startGame({ debugStage, windSeed } = {}) {
+  startGame({ debugStage, windSeed, skipBriefing } = {}) {
     const payload = {};
     if (debugStage) payload.debugStage = debugStage;
     if (windSeed !== undefined && windSeed !== null) payload.windSeed = Number(windSeed);
+    if (skipBriefing !== undefined) payload.skipBriefing = Boolean(skipBriefing);
     this.send(C2S_TYPES.START_GAME, payload);
   }
 

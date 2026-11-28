@@ -1,7 +1,7 @@
 // public/js/comic-player.mjs
 // Renders wordless 640x480 NDS pixel comic panels (prologue_1..4.png, epilogue_1..4.png)
 // onto the 320x288 upper screen canvas with exact 2:1 integer scaling (320x240),
-// ornamental Judean frame bars, cut progress pips, and ₩ 0 -> ₩ 100,000,000 deposit FX.
+// Prologue Cut 3 interactive pulsing golden pouch aura, and 2.8s 48+ coin fountain showcase.
 
 import { GAME_HEIGHT, GAME_WIDTH, PROMPT_IDS, STAGE_CONFIG } from '/shared/constants.mjs';
 
@@ -63,11 +63,13 @@ export const COMIC_SCRIPT = Object.freeze({
 export class ComicPlayer {
   constructor() {
     this.images = new Map();
+    this.coinImg = null;
     this.lastKey = '';
     this.fadeStartMs = 0;
 
-    // Inheritance ₩ 0 -> ₩ 100,000,000 deposit FX state
+    // 2.8s PROLOGUE_DEPOSIT_SHOWCASE fountain FX state (52 upward bursting coins)
     this.depositStartMs = 0;
+    this.depositDurationMs = STAGE_CONFIG.PROLOGUE_DEPOSIT_SHOWCASE_SEC * 1000;
     this.depositActive = false;
     this.coins = [];
 
@@ -85,6 +87,11 @@ export class ComicPlayer {
         this.images.set(item.file, entry);
       }
     }
+    const coin = new Image();
+    coin.onload = () => {
+      this.coinImg = coin;
+    };
+    coin.src = '/assets/ui/icon_coin.png';
   }
 
   getCutMeta(sequence, cutIndex) {
@@ -92,29 +99,62 @@ export class ComicPlayer {
     return list[Math.max(0, Math.min(list.length - 1, cutIndex))];
   }
 
-  triggerDepositFx() {
+  triggerDepositFx(durationMs = STAGE_CONFIG.PROLOGUE_DEPOSIT_SHOWCASE_SEC * 1000) {
+    const maxDefaultMs = STAGE_CONFIG.PROLOGUE_DEPOSIT_SHOWCASE_SEC * 1000;
+    const safeMs = Number(durationMs);
     this.depositActive = true;
+    this.depositDurationMs = Math.max(
+      120,
+      Math.min(maxDefaultMs, Number.isFinite(safeMs) && safeMs > 0 ? safeMs : maxDefaultMs)
+    );
     this.depositStartMs = performance.now();
-    this.coins = Array.from({ length: 24 }, (_, i) => ({
-      x: 24 + ((i * 37) % (GAME_WIDTH - 48)),
-      y: -8 - (i % 6) * 18,
-      vy: 95 + (i % 5) * 22,
-      size: i % 3 === 0 ? 6 : 4,
-    }));
+
+    // 52 real spinning icon_coin.png sprites (>= 45 per MASTER_PLAN v2.1 §4.1) erupting in a wide fan
+    // from pouch (160, 152) across the 4:3 frame and streaming upward into the top-left HUD wealth counter!
+    this.coins = Array.from({ length: 52 }, (_, i) => {
+      const fanNorm = ((i % 13) - 6) / 6; // -1..+1 wide fountain fan
+      const rowTier = Math.floor(i / 13); // 0..3 staggered waves
+      const delaySec = (i % 20) * 0.068; // staggered 0..1.35s
+      const launchVx = fanNorm * (118 + (rowTier % 2) * 24); // -142..+142 px/s broad horizontal eruption
+      const targetHudX = 36 + ((i * 23) % 132); // top-left HUD wealth label span
+      return {
+        startX: 160 + fanNorm * 14,
+        startY: 152 + (i % 3) * 3,
+        launchVx,
+        targetX: targetHudX,
+        arcHeight: 42 + (i % 5) * 12,
+        delaySec,
+        flightSec: 0.92 + (i % 4) * 0.14,
+        size: i % 3 === 0 ? 16 : 12,
+        spinSpeed: 0.011 + (i % 4) * 0.0025,
+        sparklePhase: i * 0.73,
+      };
+    });
+  }
+
+  ensureShowcaseSynced(remainingMs) {
+    if (this.depositActive) return;
+    this.triggerDepositFx(remainingMs);
   }
 
   getAnimatedDepositWealth(nowMs = performance.now()) {
     if (!this.depositActive) return null;
-    const t = Math.min(1, (nowMs - this.depositStartMs) / 1100);
-    if (t >= 1 && nowMs - this.depositStartMs > 2200) {
+    const elapsed = nowMs - this.depositStartMs;
+    if (elapsed > this.depositDurationMs) {
       this.depositActive = false;
       return null;
     }
+    const rollWindowMs = Math.min(1650, this.depositDurationMs * 0.65);
+    const t = Math.max(0, Math.min(1, elapsed / rollWindowMs));
     const eased = 1 - Math.pow(1 - t, 3);
     return Math.round(STAGE_CONFIG.INITIAL_WEALTH * eased);
   }
 
-  render(ctx, { sequence = 'PROLOGUE', cutIndex = 0, promptId = '' }, nowMs = performance.now()) {
+  render(
+    ctx,
+    { sequence = 'PROLOGUE', cutIndex = 0, promptId = '', phase = 'PLAYING' },
+    nowMs = performance.now()
+  ) {
     const key = `${sequence}:${cutIndex}`;
     if (key !== this.lastKey) {
       this.lastKey = key;
@@ -139,17 +179,18 @@ export class ComicPlayer {
       ctx.drawImage(cached.img, 0, panelY, GAME_WIDTH, panelH);
       ctx.restore();
     } else {
-      // Crisp fallback while PNG loads
       ctx.fillStyle = sequence === 'PROLOGUE' ? '#36638A' : '#223854';
       ctx.fillRect(0, panelY, GAME_WIDTH, panelH);
     }
 
-    // Subtle golden shimmer vignette when [ 유산 수락하기 ] prompt is active
-    if (promptId === PROMPT_IDS.PROLOGUE_ACCEPT) {
-      const pulse = 0.22 + 0.14 * Math.sin(nowMs * 0.006);
-      ctx.strokeStyle = `rgba(255, 240, 153, ${pulse + 0.45})`;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(2, panelY + 2, GAME_WIDTH - 4, panelH - 4);
+    // Cut 3 Interactive Pouch Pulsing Golden Aura (before accepting inheritance)
+    if (
+      sequence === 'PROLOGUE' &&
+      cutIndex === 2 &&
+      promptId === PROMPT_IDS.PROLOGUE_ACCEPT &&
+      phase !== 'PROLOGUE_DEPOSIT_SHOWCASE'
+    ) {
+      this.renderPouchAura(ctx, panelY, panelH, nowMs);
     }
 
     // Ornamental top & bottom gold trim rules
@@ -176,28 +217,135 @@ export class ComicPlayer {
       }
     }
 
-    // Coin shower animation if deposit FX active
-    this.renderDepositOverlay(ctx, nowMs);
+    // 2.8s Mega Deposit Fountain + Lower Pixel Banner (strictly guarded to Prologue Cut 3)
+    if (sequence !== 'PROLOGUE' || cutIndex !== 2) {
+      this.depositActive = false;
+    } else if (phase === 'PROLOGUE_DEPOSIT_SHOWCASE' || this.depositActive) {
+      this.renderDepositOverlay(ctx, nowMs);
+    }
+  }
+
+  renderPouchAura(ctx, panelY, panelH, nowMs) {
+    const cx = 160;
+    const cy = 154;
+    const wave = 0.5 + 0.5 * Math.sin(nowMs * 0.007);
+    const outerR = 34 + wave * 9;
+
+    ctx.save();
+    const grad = ctx.createRadialGradient(cx, cy, 6, cx, cy, outerR);
+    grad.addColorStop(0, `rgba(255, 240, 153, ${0.42 + wave * 0.2})`);
+    grad.addColorStop(0.55, `rgba(247, 200, 68, ${0.22 + wave * 0.14})`);
+    grad.addColorStop(1, 'rgba(247, 200, 68, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp pulsing golden ring + 8 orbiting pixel sparkles
+    ctx.strokeStyle = `rgba(255, 240, 153, ${0.55 + wave * 0.35})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 24 + wave * 5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    for (let i = 0; i < 8; i += 1) {
+      const ang = (Math.PI * 2 * i) / 8 + nowMs * 0.0022;
+      const r = 27 + (i % 2) * 6;
+      const sx = Math.round(cx + Math.cos(ang) * r);
+      const sy = Math.round(cy + Math.sin(ang) * r * 0.8);
+      ctx.fillStyle = i % 2 === 0 ? '#FFF099' : '#FFF6E3';
+      ctx.fillRect(sx - 1, sy - 1, 3, 3);
+    }
+
+    // Golden shimmer border around panel
+    ctx.strokeStyle = `rgba(255, 240, 153, ${0.45 + wave * 0.35})`;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(2, panelY + 2, GAME_WIDTH - 4, panelH - 4);
+    ctx.restore();
   }
 
   renderDepositOverlay(ctx, nowMs = performance.now()) {
     if (!this.depositActive) return;
     const elapsedSec = (nowMs - this.depositStartMs) / 1000;
-    if (elapsedSec <= 2.2) {
-      for (const c of this.coins) {
-        const cy = (c.y + c.vy * elapsedSec) % (GAME_HEIGHT + 20);
-        ctx.fillStyle = '#D48E24';
-        ctx.fillRect(Math.round(c.x), Math.round(cy), c.size, c.size);
-        ctx.fillStyle = '#FFF099';
-        ctx.fillRect(
-          Math.round(c.x) + 1,
-          Math.round(cy) + 1,
-          Math.max(2, c.size - 2),
-          Math.max(2, c.size - 2)
-        );
-      }
-    } else {
+    const maxSec = this.depositDurationMs / 1000;
+    if (elapsedSec > maxSec) {
       this.depositActive = false;
+      return;
     }
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+
+    // 1) Radiant golden glow at pouch origin
+    const burstFade = Math.max(0, 1 - elapsedSec / maxSec);
+    const glow = ctx.createRadialGradient(160, 152, 4, 160, 152, 68);
+    glow.addColorStop(0, `rgba(255, 240, 153, ${0.58 * burstFade})`);
+    glow.addColorStop(1, 'rgba(247, 200, 68, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(68, 72, 184, 156);
+
+    // 2) Lower pixel banner (by = 222, below the hands/pouch) so the upward coin fountain is 100% unobstructed!
+    const popScale = elapsedSec < 0.18 ? 0.86 + (elapsedSec / 0.18) * 0.14 : 1.0;
+    const bannerW = 248;
+    const bannerH = 32;
+    const bw = Math.round(bannerW * popScale);
+    const bh = Math.round(bannerH * popScale);
+    const bx = Math.round((GAME_WIDTH - bw) / 2);
+    const by = 222;
+
+    ctx.fillStyle = 'rgba(18, 13, 20, 0.93)';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = '#F7C844';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bx + 1, by + 1, bw - 2, bh - 2);
+    ctx.strokeStyle = '#FFF099';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx + 4, by + 4, bw - 8, bh - 8);
+
+    ctx.font = 'bold 12px Galmuri11, DungGeunMo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const bannerText = '+ ₩ 100,000,000 유산 수령!!';
+    ctx.fillStyle = '#1E1619';
+    ctx.fillText(bannerText, 161, by + Math.round(bh / 2) + 1);
+    ctx.fillStyle = '#FFF099';
+    ctx.fillText(bannerText, 160, by + Math.round(bh / 2));
+
+    // 3) 52 real spinning icon_coin.png sprites fanning wide across the frame up into the top-left HUD!
+    for (const c of this.coins) {
+      const localT = (elapsedSec - c.delaySec) / c.flightSec;
+      if (localT < 0 || localT > 1.08) continue;
+      const u = Math.min(1, localT);
+
+      // Wide fountain fan out first (sin(pi*u)), then converging cleanly into targetHudX at top-left HUD
+      const fanOffset = Math.sin(u * Math.PI) * c.launchVx * 0.68;
+      const cx = c.startX + (c.targetX - c.startX) * (u * u) + fanOffset;
+      const arcLift = Math.sin(u * Math.PI) * c.arcHeight;
+      const cy = c.startY + (4 - c.startY) * Math.pow(u, 1.35) - arcLift;
+
+      const drawX = Math.round(cx);
+      const drawY = Math.round(cy);
+      const spinFlip = Math.cos(nowMs * c.spinSpeed + c.sparklePhase);
+      const scaleX = Math.max(0.28, Math.abs(spinFlip));
+      const half = c.size / 2;
+
+      if (this.coinImg) {
+        ctx.save();
+        ctx.translate(drawX, drawY);
+        ctx.scale(scaleX, 1);
+        ctx.drawImage(this.coinImg, -half, -half, c.size, c.size);
+        ctx.restore();
+      }
+
+      // Crisp #FFF099 / #FFF6E3 pixel sparkle glints alongside spinning coins
+      if (Math.sin(nowMs * 0.018 + c.sparklePhase) > 0.25) {
+        const spX = drawX + (spinFlip >= 0 ? half + 1 : -half - 2);
+        const spY = drawY - half + 1;
+        ctx.fillStyle = u < 0.5 ? '#FFF099' : '#FFF6E3';
+        ctx.fillRect(spX, spY, 2, 2);
+      }
+    }
+
+    ctx.restore();
   }
 }

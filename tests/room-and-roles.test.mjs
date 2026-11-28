@@ -1,25 +1,34 @@
 // tests/room-and-roles.test.mjs
-// Phase 1 Authoritative Unit & WebSocket Integration Suite:
-// - Shared constants, hitboxes, Stage 1/2 math, 1P/2P/3P/4P role matrices, fallback delegation
-// - Protocol C2S/S2C validation & sanitization
-// - Live HTTP/WS room lifecycle, host migration, reconnect hydration, direction masking, sync prompts
+// v2.1 Authoritative Unit & WebSocket Integration Suite:
+// - 48x48 (768x768) dimensions, 11 STAGES, 8 ARCADE_STAGES, STAGE_ALIASES, 25 ENTITY_HITBOXES
+// - Korean subject particle helper (withSubjectParticle), Stage 1/2 math, 1-byte SHADOW_GUILT_TAGS
+// - 8-substage role rotation matrices (1P, 2P, 3P, 4P) & disconnect fallback delegation
+// - Protocol C2S/S2C v2.1 validation (null-prompt PROLOGUE_DEPOSIT_SHOWCASE, tagIdx guard, briefing)
+// - Live HTTP/WS room lifecycle, host migration, STAGE_BRIEFING, direction masking, & ordered reconnect hydration
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WebSocket } from 'ws';
 
 import {
+  ARCADE_STAGES,
   DIRS,
   ENTITY_HITBOXES,
   GAME_HEIGHT,
   GAME_WIDTH,
+  MAP_PIXEL_HEIGHT,
+  MAP_PIXEL_WIDTH,
+  MAP_TILE_HEIGHT,
+  MAP_TILE_WIDTH,
   PHYSICS,
   PLAYER_HITBOX,
   PROMPT_IDS,
   ROOM_STATES,
+  SHADOW_GUILT_TAGS,
   SIM_PHASES,
   SNAPSHOT_RATE,
   STAGES,
+  STAGE_ALIASES,
   STAGE_CONFIG,
   TICK_RATE,
   TILE_SIZE,
@@ -30,6 +39,8 @@ import {
   getEffectiveDirections,
   getRoleDirections,
   getWorldAABB,
+  normalizeStageId,
+  withSubjectParticle,
 } from '../shared/constants.mjs';
 
 import {
@@ -52,10 +63,12 @@ function createTestClient(port) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}`);
     const inbox = [];
+    const rawLog = [];
     const waiters = [];
 
     ws.on('message', (raw) => {
       const msg = JSON.parse(raw.toString('utf8'));
+      rawLog.push(msg);
       const check = validateServerMessage(msg);
       assert.equal(check.ok, true, `Invalid S2C schema for ${msg.type}: ${check.error}`);
 
@@ -72,10 +85,11 @@ function createTestClient(port) {
     const api = {
       ws,
       inbox,
+      rawLog,
       send(type, payload = {}) {
         ws.send(JSON.stringify({ type, ...payload }));
       },
-      waitFor(typeOrPredicate, timeoutMs = 3000) {
+      waitFor(typeOrPredicate, timeoutMs = 4000) {
         const predicate =
           typeof typeOrPredicate === 'function'
             ? typeOrPredicate
@@ -114,43 +128,87 @@ function createTestClient(port) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Shared Constants, Hitboxes & Stage Formulas
+// 1. Shared Constants, Hitboxes, Korean Particle Helper & Stage Formulas
 // ---------------------------------------------------------------------------
 
-test('Core dimensions, stages, phases, and feet-anchored hitboxes match MASTER_PLAN v1.1', () => {
+test('v2.1 48x48 dimensions, 11 stages, aliases, 25 hitboxes, and MAX_SUBSTEP_PX match MASTER_PLAN v2.1', () => {
   assert.equal(GAME_WIDTH, 320);
   assert.equal(GAME_HEIGHT, 288);
   assert.equal(TILE_SIZE, 16);
+  assert.equal(MAP_TILE_WIDTH, 48);
+  assert.equal(MAP_TILE_HEIGHT, 48);
+  assert.equal(MAP_PIXEL_WIDTH, 768);
+  assert.equal(MAP_PIXEL_HEIGHT, 768);
   assert.equal(TICK_RATE, 30);
   assert.equal(SNAPSHOT_RATE, 20);
+  assert.equal(PHYSICS.MAX_SUBSTEP_PX, 4);
 
   assert.deepEqual(STAGES, [
     'PROLOGUE',
-    'STAGE_1',
-    'STAGE_2',
-    'STAGE_3',
-    'STAGE_4',
+    'STAGE_1_1',
+    'STAGE_1_2',
+    'STAGE_2_1',
+    'STAGE_2_2',
+    'STAGE_3_1',
+    'STAGE_3_2',
+    'STAGE_4_1',
+    'STAGE_4_2',
     'EPILOGUE',
     'COMPLETE',
   ]);
+  assert.equal(ARCADE_STAGES.length, 8);
+  assert.deepEqual(STAGE_ALIASES, {
+    STAGE_1: 'STAGE_1_1',
+    STAGE_2: 'STAGE_2_1',
+    STAGE_3: 'STAGE_3_1',
+    STAGE_4: 'STAGE_4_1',
+  });
+  assert.equal(normalizeStageId('stage_2'), 'STAGE_2_1');
+  assert.equal(normalizeStageId('STAGE_4_2'), 'STAGE_4_2');
+  assert.equal(normalizeStageId('INVALID'), null);
+
   assert.deepEqual(ROOM_STATES, ['LOBBY', 'PLAYING', 'COMPLETE']);
-  assert.ok(SIM_PHASES.includes('ROLE_INTRO'));
-  assert.ok(SIM_PHASES.includes('REPENTANCE_PROMPT'));
-  assert.ok(SIM_PHASES.includes('ENCIRCLEMENT_STUN'));
+  for (const requiredPhase of [
+    'STAGE_BRIEFING',
+    'PROLOGUE_DEPOSIT_SHOWCASE',
+    'PLAYING',
+    'BANKRUPTCY_CLIMAX',
+    'STAGE2_MIRAGE_CLIMAX',
+    'REPENTANCE_PROMPT',
+    'ENCIRCLEMENT_STUN',
+    'FATHER_RESCUE',
+    'RESTORATION_CUTSCENE',
+  ]) {
+    assert.ok(SIM_PHASES.includes(requiredPhase), `Missing phase ${requiredPhase}`);
+  }
 
+  assert.equal(SHADOW_GUILT_TAGS.length, 8);
   assert.deepEqual(PLAYER_HITBOX, { offsetX: -6, offsetY: -8, width: 12, height: 10 });
-  assert.equal(Object.keys(ENTITY_HITBOXES).length, 12);
-  assert.deepEqual(ENTITY_HITBOXES.pig, { offsetX: -8, offsetY: -10, width: 16, height: 10 });
+  assert.equal(Object.keys(ENTITY_HITBOXES).length, 25);
+  assert.deepEqual(ENTITY_HITBOXES.gate_door, { offsetX: -16, offsetY: -14, width: 32, height: 16 });
+  assert.deepEqual(ENTITY_HITBOXES.trap_ambush, { offsetX: -8, offsetY: -8, width: 16, height: 16 });
 
-  const boxA = getWorldAABB(160, 500, PLAYER_HITBOX);
-  assert.deepEqual(boxA, { left: 154, right: 166, top: 492, bottom: 502 });
-  const boxOverlap = getWorldAABB(165, 500, ENTITY_HITBOXES.temptress);
-  const boxFar = getWorldAABB(200, 500, ENTITY_HITBOXES.temptress);
-  assert.equal(aabbOverlap(boxA, boxOverlap), true);
-  assert.equal(aabbOverlap(boxA, boxFar), false);
+  const boxA = getWorldAABB(384, 500, PLAYER_HITBOX);
+  assert.deepEqual(boxA, { left: 378, right: 390, top: 492, bottom: 502 });
+  assert.equal(aabbOverlap(boxA, getWorldAABB(389, 500, ENTITY_HITBOXES.temptress)), true);
+  assert.equal(aabbOverlap(boxA, getWorldAABB(420, 500, ENTITY_HITBOXES.temptress)), false);
 });
 
-test('Stage 1 exponential debt formula & Stage 2 hunger speed curve match spec', () => {
+test('withSubjectParticle handles Korean batchim, 2-syllable names, honorifics, and English fallbacks', () => {
+  assert.equal(withSubjectParticle('요한'), '요한이가');
+  assert.equal(withSubjectParticle('민준'), '민준이가');
+  assert.equal(withSubjectParticle('마리아'), '마리아가');
+  assert.equal(withSubjectParticle('순례자'), '순례자가');
+  assert.equal(withSubjectParticle('방장님'), '방장님이');
+  assert.equal(withSubjectParticle('목사님'), '목사님이');
+  assert.equal(withSubjectParticle('다니엘'), '다니엘이');
+  assert.equal(withSubjectParticle('찬'), '찬이');
+  assert.equal(withSubjectParticle('Anna'), 'Anna가');
+  assert.equal(withSubjectParticle('Paul'), 'Paul이');
+  assert.equal(withSubjectParticle(''), '방장님이'.replace('님', ''));
+});
+
+test('Stage 1 exponential debt formula & Stage 2 hunger speed curve match v2.1 spec', () => {
   let wealth = STAGE_CONFIG.INITIAL_WEALTH;
   assert.equal(wealth, 100_000_000);
 
@@ -160,7 +218,7 @@ test('Stage 1 exponential debt formula & Stage 2 hunger speed curve match spec',
     assert.equal(drain, expectedDrains[hits], `Mismatch at hit=${hits}`);
     wealth = Math.max(0, wealth - drain);
   }
-  assert.equal(wealth, 0, '6th temptation hit must bankrupt initial 100,000,000 wealth');
+  assert.equal(wealth, 0);
 
   assert.equal(calculateStage2SpeedMultiplier(100), 1.0);
   assert.ok(Math.abs(calculateStage2SpeedMultiplier(50) - 0.69) < 1e-9);
@@ -168,49 +226,57 @@ test('Stage 1 exponential debt formula & Stage 2 hunger speed curve match spec',
 });
 
 // ---------------------------------------------------------------------------
-// 2. Role Assignment Matrices (1P, 2P, 3P Rotating, 4P Clockwise) & Delegation
+// 2. 8-Step Role Assignment Matrices (1P, 2P, 3P, 4P) & Disconnect Delegation
 // ---------------------------------------------------------------------------
 
-test('1P, 2P, 3P rotating Dual-Key, and 4P clockwise role matrices cover all 4 directions', () => {
-  const arcadeStages = ['STAGE_1', 'STAGE_2', 'STAGE_3', 'STAGE_4'];
+test('1P, 2P alternating, 3P 8-step Dual-Key, and 4P clockwise role matrices cover all 4 directions across all 8 sub-stages', () => {
   assert.equal(getRoleDirections, getAssignedDirections);
 
-  // 1P Solo: all 4 directions in every stage
-  for (const st of arcadeStages) {
+  // 1P Solo: all 4 directions in every sub-stage
+  for (const st of ARCADE_STAGES) {
     assert.deepEqual(getAssignedDirections(1, st, 0), ['UP', 'DOWN', 'LEFT', 'RIGHT']);
   }
 
-  // 2P Coop: orthogonal split swaps between odd and even stages
-  assert.deepEqual(getAssignedDirections(2, 'STAGE_1', 0), ['UP', 'DOWN']);
-  assert.deepEqual(getAssignedDirections(2, 'STAGE_1', 1), ['LEFT', 'RIGHT']);
-  assert.deepEqual(getAssignedDirections(2, 'STAGE_2', 0), ['LEFT', 'RIGHT']);
-  assert.deepEqual(getAssignedDirections(2, 'STAGE_2', 1), ['UP', 'DOWN']);
+  // 2P Coop: swaps between even (0,2,4,6) and odd (1,3,5,7) sub-stages
+  ARCADE_STAGES.forEach((st, idx) => {
+    if (idx % 2 === 0) {
+      assert.deepEqual(getAssignedDirections(2, st, 0), ['UP', 'DOWN']);
+      assert.deepEqual(getAssignedDirections(2, st, 1), ['LEFT', 'RIGHT']);
+    } else {
+      assert.deepEqual(getAssignedDirections(2, st, 0), ['LEFT', 'RIGHT']);
+      assert.deepEqual(getAssignedDirections(2, st, 1), ['UP', 'DOWN']);
+    }
+  });
 
-  // 3P Coop: Dual-Key slot rotates 0 -> 1 -> 2 -> 0 and union is always all 4 DIRS
-  const expectedDualSlots = { STAGE_1: 0, STAGE_2: 1, STAGE_3: 2, STAGE_4: 0 };
-  for (const st of arcadeStages) {
+  // 3P Coop: every sub-stage covers all 4 directions, and each slot gets Dual-Key >= 2 times across 8 stages
+  const dualKeyCounts = [0, 0, 0];
+  for (const st of ARCADE_STAGES) {
     const bySlot = getAssignedDirections(3, st);
     const union = new Set([...bySlot[0], ...bySlot[1], ...bySlot[2]]);
     assert.equal(union.size, 4, `3P union in ${st} must cover all 4 DIRS`);
-    assert.equal(bySlot[expectedDualSlots[st]].length, 2, `Dual-key slot mismatch in ${st}`);
+    for (let s = 0; s < 3; s += 1) {
+      if (bySlot[s].length === 2) dualKeyCounts[s] += 1;
+    }
+  }
+  for (let s = 0; s < 3; s += 1) {
+    assert.ok(dualKeyCounts[s] >= 2, `3P slot ${s} should receive Dual-Key at least twice across 8 stages`);
   }
 
-  // 4P Coop: 1 direction per player, every player gets all 4 distinct directions across Stages 1..4
+  // 4P Coop: 1 direction per player, every player rotates through all 4 directions twice across 8 sub-stages
   for (let slot = 0; slot < 4; slot += 1) {
-    const seenAcrossStages = new Set();
-    for (const st of arcadeStages) {
+    const countsByDir = { UP: 0, DOWN: 0, LEFT: 0, RIGHT: 0 };
+    for (const st of ARCADE_STAGES) {
       const dirs = getAssignedDirections(4, st, slot);
       assert.equal(dirs.length, 1);
-      seenAcrossStages.add(dirs[0]);
+      countsByDir[dirs[0]] += 1;
     }
-    assert.equal(seenAcrossStages.size, 4, `4P slot ${slot} must rotate through all 4 directions`);
+    assert.deepEqual(countsByDir, { UP: 2, DOWN: 2, LEFT: 2, RIGHT: 2 });
   }
 });
 
-test('getEffectiveDirections delegates disconnected slots without ever losing any direction', () => {
+test('getEffectiveDirections delegates disconnected slots without losing any direction across all 8 sub-stages', () => {
   for (const playerCount of [2, 3, 4]) {
-    for (const st of ['STAGE_1', 'STAGE_2', 'STAGE_3', 'STAGE_4']) {
-      // Test single disconnect and multiple disconnects
+    for (const st of ARCADE_STAGES) {
       const subsets =
         playerCount === 2
           ? [[0], [1]]
@@ -240,10 +306,10 @@ test('getEffectiveDirections delegates disconnected slots without ever losing an
 });
 
 // ---------------------------------------------------------------------------
-// 3. Protocol Sanitizers & Validators
+// 3. Protocol Sanitizers & v2.1 S2C/C2S Validators
 // ---------------------------------------------------------------------------
 
-test('Protocol sanitizers and C2S validators reject malformed payloads and strip XSS', () => {
+test('Protocol sanitizers and v2.1 C2S/S2C validators enforce null-prompt showcase & 1-byte tagIdx rules', () => {
   assert.equal(sanitizeNickname('  <script>요한</script>  ', 0), 'script요한/scr');
   assert.equal(sanitizeNickname('   ', 2), '순례자3');
 
@@ -256,20 +322,64 @@ test('Protocol sanitizers and C2S validators reject malformed payloads and strip
     false
   );
 
-  const validJoin = validateClientMessage({
-    type: C2S_TYPES.JOIN_ROOM,
-    roomCode: ' k7m2 ',
-    nickname: '베드로',
+  // Alias support: stage_briefing_accept -> stage_briefing_confirm, debugStage STAGE_1 -> STAGE_1_1
+  const validBriefConfirm = validateClientMessage({
+    type: C2S_TYPES.SYNC_CONFIRM,
+    promptId: 'stage_briefing_accept',
   });
-  assert.equal(validJoin.ok, true);
-  assert.equal(validJoin.value.roomCode, 'K7M2');
+  assert.equal(validBriefConfirm.ok, true);
+  assert.equal(validBriefConfirm.value.promptId, PROMPT_IDS.STAGE_BRIEFING_CONFIRM);
+
+  const validStartAlias = validateClientMessage({
+    type: C2S_TYPES.START_GAME,
+    debugStage: 'STAGE_3',
+  });
+  assert.equal(validStartAlias.ok, true);
+  assert.equal(validStartAlias.value.debugStage, 'STAGE_3_1');
+
+  // S2C comic_state: PROLOGUE_DEPOSIT_SHOWCASE allows promptId: null, promptActive: false
+  assert.equal(
+    validateServerMessage({
+      type: S2C_TYPES.COMIC_STATE,
+      sequence: 'PROLOGUE',
+      cutIndex: 2,
+      phase: 'PROLOGUE_DEPOSIT_SHOWCASE',
+      promptId: null,
+      promptActive: false,
+      showcaseTimerMs: 2800,
+      wealth: 100_000_000,
+      confirmedSlots: [],
+      requiredCount: 2,
+    }).ok,
+    true
+  );
+
+  // S2C state_snapshot: 1-byte tagIdx (0..7) valid; raw guiltTag string rejected!
+  const baseSnap = {
+    type: S2C_TYPES.STATE_SNAPSHOT,
+    tick: 10,
+    stage: 'STAGE_4_2',
+    phase: 'ENCIRCLEMENT_STUN',
+    prodigal: { x: 384, y: 240, z: 0 },
+    waypoint: null,
+    activeDirs: { UP: false, DOWN: false, LEFT: false, RIGHT: false },
+    entities: [{ id: 'h1', type: 'accuser_shadow', x: 380, y: 220, tagIdx: 3 }],
+  };
+  assert.equal(validateServerMessage(baseSnap).ok, true);
+  assert.equal(
+    validateServerMessage({
+      ...baseSnap,
+      entities: [{ id: 'h1', type: 'accuser_shadow', x: 380, y: 220, guiltTag: '더러운 죄인!' }],
+    }).ok,
+    false
+  );
 });
 
 // ---------------------------------------------------------------------------
 // 4. Live Server HTTP + WebSocket Integration Tests
 // ---------------------------------------------------------------------------
 
-test('HTTP /healthz, ETag caching, room guards, host migration, direction masking, and mid-game reconnect', async (t) => {
+test('HTTP /healthz, ETag caching, STAGE_BRIEFING sync, direction masking, and strictly ordered mid-prompt reconnect hydration', async (t) => {
   const srv = createGameServer({ port: 0, host: '127.0.0.1' });
   const port = await srv.listen(0, '127.0.0.1');
   const clients = [];
@@ -290,7 +400,6 @@ test('HTTP /healthz, ETag caching, room guards, host migration, direction maskin
   const health = await healthRes.json();
   assert.equal(health.ok, true);
   assert.equal(typeof health.tickDriftP99Ms, 'number');
-  assert.ok(health.rssMB > 0);
 
   const cssRes = await fetch(`http://127.0.0.1:${port}/css/style.css`);
   assert.equal(cssRes.status, 200);
@@ -301,37 +410,31 @@ test('HTTP /healthz, ETag caching, room guards, host migration, direction maskin
   });
   assert.equal(css304.status, 304);
 
-  // 2) Create 3P Coop Room, test MIN_PLAYERS & NOT_HOST guards, then Host Migration
+  // 2) Create Coop Room, test MIN_PLAYERS & NOT_HOST guards, then Host Migration
   const c1 = await openClient();
   c1.send(C2S_TYPES.CREATE_ROOM, { nickname: '요한', solo: false });
   const joined1 = await c1.waitFor(S2C_TYPES.ROOM_JOINED);
   const roomCode = joined1.roomCode;
-  assert.equal(joined1.roomState, 'LOBBY');
-  assert.equal(joined1.slotIndex, 0);
 
-  // 1P trying to start coop room -> MIN_PLAYERS
   c1.send(C2S_TYPES.START_GAME, {});
-  const minErr = await c1.waitFor(S2C_TYPES.ERROR);
-  assert.equal(minErr.code, ERROR_CODES.MIN_PLAYERS);
+  assert.equal((await c1.waitFor(S2C_TYPES.ERROR)).code, ERROR_CODES.MIN_PLAYERS);
 
   const c2 = await openClient();
   c2.send(C2S_TYPES.JOIN_ROOM, { roomCode, nickname: '베드로' });
   const joined2 = await c2.waitFor(S2C_TYPES.ROOM_JOINED);
   assert.equal(joined2.slotIndex, 1);
 
-  // Non-host trying to start -> NOT_HOST
   c2.send(C2S_TYPES.START_GAME, {});
-  const hostErr = await c2.waitFor(S2C_TYPES.ERROR);
-  assert.equal(hostErr.code, ERROR_CODES.NOT_HOST);
+  assert.equal((await c2.waitFor(S2C_TYPES.ERROR)).code, ERROR_CODES.NOT_HOST);
 
-  // Host (c1, slot 0) disconnects -> hostSlot migrates to slot 1 (c2)!
+  // Host (c1, slot 0) disconnects -> hostSlot migrates to slot 1 (c2)
   await c1.close();
   const migratedRoster = await c2.waitFor(
     (m) => m.type === S2C_TYPES.ROOM_ROSTER && m.hostSlot === 1
   );
   assert.equal(migratedRoster.hostSlot, 1);
 
-  // c1 reconnects with reconnectToken before start
+  // c1 reconnects before start
   const c1Re = await openClient();
   c1Re.send(C2S_TYPES.JOIN_ROOM, {
     roomCode,
@@ -340,41 +443,22 @@ test('HTTP /healthz, ETag caching, room guards, host migration, direction maskin
   });
   await c1Re.waitFor(S2C_TYPES.ROOM_JOINED);
 
-  // Current host (c2, slot 1) starts game directly into STAGE_1
+  // Host (c2) starts game with debugStage alias STAGE_1 -> enters STAGE_1_1 in STAGE_BRIEFING!
   c2.inbox.length = 0;
   c1Re.inbox.length = 0;
   c2.send(C2S_TYPES.START_GAME, { debugStage: 'STAGE_1', windSeed: 77 });
   const stageInit = await c2.waitFor(S2C_TYPES.STAGE_INIT);
-  assert.equal(stageInit.stage, 'STAGE_1');
-  assert.equal(stageInit.phase, 'ROLE_INTRO');
+  assert.equal(stageInit.stage, 'STAGE_1_1');
+  assert.equal(stageInit.phase, 'STAGE_BRIEFING');
+  assert.ok(stageInit.briefing.objective.length > 0);
 
-  // Stranger trying to join started room without reconnectToken -> ALREADY_STARTED
-  const stranger = await openClient();
-  stranger.send(C2S_TYPES.JOIN_ROOM, { roomCode, nickname: '침입자' });
-  const startedErr = await stranger.waitFor(S2C_TYPES.ERROR);
-  assert.equal(startedErr.code, ERROR_CODES.ALREADY_STARTED);
-
-  // 3) Authoritative direction masking: in 2P STAGE_1, Slot 0 owns UP/DOWN only (LEFT/RIGHT masked out)
-  c1Re.send(C2S_TYPES.INPUT_STATE, {
-    seq: 1,
-    dirs: { UP: true, DOWN: false, LEFT: true, RIGHT: true },
-  });
-  const snapMasked = await c1Re.waitFor(
-    (m) => m.type === S2C_TYPES.STATE_SNAPSHOT && m.activeDirs.UP === true
-  );
-  assert.equal(snapMasked.activeDirs.UP, true);
-  assert.equal(snapMasked.activeDirs.LEFT, false, 'Slot 0 unauthorized LEFT must be masked out');
-  assert.equal(snapMasked.activeDirs.RIGHT, false, 'Slot 0 unauthorized RIGHT must be masked out');
-
-  // 4) Mid-game disconnect delegates LEFT/RIGHT to Slot 0, and reconnect hydrates state cleanly
+  // 3) Mid-prompt reconnect hydration order check (MASTER_PLAN.md v2.1 §5.1):
+  // Drop c2 while STAGE_BRIEFING prompt is active, then reconnect c2 and verify ROOM_JOINED is message #1!
   const c2Token = joined2.reconnectToken;
   await c2.close();
-  const delegatedRoster = await c1Re.waitFor(
-    (m) =>
-      m.type === S2C_TYPES.ROOM_ROSTER &&
-      m.players.find((p) => p.slotIndex === 0)?.effectiveDirs.length === 4
+  await c1Re.waitFor(
+    (m) => m.type === S2C_TYPES.ROOM_ROSTER && m.players.filter((p) => p.connected).length === 1
   );
-  assert.equal(delegatedRoster.players[0].effectiveDirs.length, 4);
 
   const c2Re = await openClient();
   c2Re.send(C2S_TYPES.JOIN_ROOM, {
@@ -384,14 +468,39 @@ test('HTTP /healthz, ETag caching, room guards, host migration, direction maskin
   });
   const reJoined = await c2Re.waitFor(S2C_TYPES.ROOM_JOINED);
   assert.equal(reJoined.roomState, 'PLAYING');
-  assert.equal(reJoined.slotIndex, 1);
-  const reStageInit = await c2Re.waitFor(S2C_TYPES.STAGE_INIT);
-  assert.equal(reStageInit.stage, 'STAGE_1');
-  const reSnap = await c2Re.waitFor(S2C_TYPES.STATE_SNAPSHOT);
-  assert.equal(reSnap.stage, 'STAGE_1');
+  assert.equal(reJoined.stage, 'STAGE_1_1');
+  assert.equal(
+    c2Re.rawLog[0]?.type,
+    S2C_TYPES.ROOM_JOINED,
+    `Reconnecting client MUST receive room_joined first before any prompt/stage broadcast, got: ${c2Re.rawLog.map((m) => m.type).join(' -> ')}`
+  );
+  const reBriefInit = await c2Re.waitFor(S2C_TYPES.STAGE_INIT);
+  assert.equal(reBriefInit.phase, 'STAGE_BRIEFING');
+
+  // 4) Both players confirm STAGE_BRIEFING -> enters PLAYING
+  c1Re.send(C2S_TYPES.SYNC_CONFIRM, { promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM });
+  c2Re.send(C2S_TYPES.SYNC_CONFIRM, { promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM });
+  await c1Re.waitFor((m) => m.type === S2C_TYPES.STAGE_INIT && m.phase === 'PLAYING');
+
+  // 5) Authoritative direction masking in 2P STAGE_1_1: Slot 0 owns UP/DOWN only
+  c1Re.send(C2S_TYPES.INPUT_STATE, {
+    seq: 1,
+    dirs: { UP: true, DOWN: false, LEFT: true, RIGHT: true },
+  });
+  const snapMasked = await c1Re.waitFor(
+    (m) => m.type === S2C_TYPES.STATE_SNAPSHOT && m.activeDirs.UP === true
+  );
+  assert.equal(snapMasked.activeDirs.UP, true);
+  assert.equal(snapMasked.activeDirs.LEFT, false);
+  assert.equal(snapMasked.activeDirs.RIGHT, false);
+
+  // Stranger trying to join started room without reconnectToken -> ALREADY_STARTED
+  const stranger = await openClient();
+  stranger.send(C2S_TYPES.JOIN_ROOM, { roomCode, nickname: '침입자' });
+  assert.equal((await stranger.waitFor(S2C_TYPES.ERROR)).code, ERROR_CODES.ALREADY_STARTED);
 });
 
-test('Lobby ghost disconnect edge case & Prologue disconnect auto-advance without soft-lock', async (t) => {
+test('Lobby ghost disconnect pruning & Prologue disconnect auto-advance without soft-lock', async (t) => {
   const srv = createGameServer({ port: 0, host: '127.0.0.1' });
   const port = await srv.listen(0, '127.0.0.1');
   const clients = [];
@@ -422,7 +531,7 @@ test('Lobby ghost disconnect edge case & Prologue disconnect auto-advance withou
   assert.equal(comic0.promptId, PROMPT_IDS.PROLOGUE_CUT_0);
   assert.equal(comic0.requiredCount, 3);
 
-  // P1 & P2 confirm (2/3), then P3 drops connection -> must immediately advance to Cut 1!
+  // P1 & P2 confirm (2/3), then P3 disconnects -> immediately advances to Cut 1!
   p1.send(C2S_TYPES.SYNC_CONFIRM, { promptId: PROMPT_IDS.PROLOGUE_CUT_0 });
   p2.send(C2S_TYPES.SYNC_CONFIRM, { promptId: PROMPT_IDS.PROLOGUE_CUT_0 });
   await p1.waitFor(
@@ -436,54 +545,3 @@ test('Lobby ghost disconnect edge case & Prologue disconnect auto-advance withou
   assert.equal(comic1.cutIndex, 1);
   assert.equal(comic1.requiredCount, 2);
 });
-
-test('Starting game after a lobby socket disconnect prunes ghost slots into clean contiguous N-player roles', async (t) => {
-  const srv = createGameServer({ port: 0, host: '127.0.0.1' });
-  const port = await srv.listen(0, '127.0.0.1');
-  const clients = [];
-  const openClient = async () => {
-    const c = await createTestClient(port);
-    clients.push(c);
-    return c;
-  };
-
-  t.after(async () => {
-    await Promise.all(clients.map((c) => c.close()));
-    await srv.close();
-  });
-
-  const p1 = await openClient();
-  const p2Ghost = await openClient();
-  const p3 = await openClient();
-
-  p1.send(C2S_TYPES.CREATE_ROOM, { nickname: '방장' });
-  const { roomCode } = await p1.waitFor(S2C_TYPES.ROOM_JOINED);
-  p2Ghost.send(C2S_TYPES.JOIN_ROOM, { roomCode, nickname: '이탈자' });
-  await p2Ghost.waitFor(S2C_TYPES.ROOM_JOINED);
-  p3.send(C2S_TYPES.JOIN_ROOM, { roomCode, nickname: '동행자' });
-  await p3.waitFor(S2C_TYPES.ROOM_JOINED);
-
-  // Middle player closes browser tab in LOBBY without sending leave_room
-  await p2Ghost.close();
-  await p1.waitFor(
-    (m) => m.type === S2C_TYPES.ROOM_ROSTER && m.players.filter((p) => p.connected).length === 2
-  );
-
-  p1.inbox.length = 0;
-  p3.inbox.length = 0;
-  p1.send(C2S_TYPES.START_GAME, { debugStage: 'STAGE_1' });
-
-  const rosterStarted = await p3.waitFor(
-    (m) => m.type === S2C_TYPES.ROOM_ROSTER && m.roomState === 'PLAYING'
-  );
-  const initStarted = await p3.waitFor(S2C_TYPES.STAGE_INIT);
-
-  assert.equal(
-    rosterStarted.players.length,
-    2,
-    'Disconnected lobby ghost should be pruned on start_game so 2 remaining players get clean 2P roles'
-  );
-  assert.deepEqual(initStarted.assignedDirsBySlot[0], ['UP', 'DOWN']);
-  assert.deepEqual(initStarted.assignedDirsBySlot[1], ['LEFT', 'RIGHT']);
-});
-

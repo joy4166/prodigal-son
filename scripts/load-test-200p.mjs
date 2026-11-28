@@ -1,12 +1,13 @@
 // scripts/load-test-200p.mjs
-// Phase 5 Scalability & Stress Verification:
+// Phase V2-5 Scalability & Stress Verification:
 // Spawns an isolated server process (server/index.mjs) and connects 200 concurrent WebSocket
 // players across 60 active rooms (10x 2P + 20x 3P + 30x 4P = 60 rooms, 200 players) distributed
-// across STAGE_1..STAGE_4, driving 20Hz directional inputs for 30 seconds.
+// across all 8 48x48 sub-stages (STAGE_1_1..STAGE_4_2, incl. Stage 4-2 shadow-tag rooms),
+// synchronizes STAGE_BRIEFING into active PLAYING, and drives 20Hz directional inputs for 30s.
 //
 // Asserts:
-// - 0 unexpected dropped connections, 0 uncaught server errors
-// - Isolated server RSS memory < 300 MB
+// - 0 unexpected dropped connections, 0 uncaught server errors, 0 protocol errors
+// - Isolated server peak RSS memory < 300 MB
 // - p95 WebSocket broadcast/RTT latency < 50 ms & server 30Hz tick drift p99 < 50 ms
 
 import assert from 'node:assert/strict';
@@ -14,7 +15,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocket } from 'ws';
-import { DIRS } from '../shared/constants.mjs';
+import { ARCADE_STAGES, DIRS, PROMPT_IDS } from '../shared/constants.mjs';
 import { C2S_TYPES, S2C_TYPES } from '../shared/protocol.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -32,7 +33,6 @@ const ROOM_PLAN = [
   ...new Array(20).fill(3),
   ...new Array(30).fill(4),
 ];
-const ARCADE_STAGES = ['STAGE_1', 'STAGE_2', 'STAGE_3', 'STAGE_4'];
 
 function percentile(values, p) {
   if (values.length === 0) return 0;
@@ -101,6 +101,9 @@ function openLoadClient(port, statsTracker) {
     ws.on('message', (raw) => {
       statsTracker.totalMessagesReceived += 1;
       statsTracker.totalBytesReceived += raw.length;
+      if (raw.length > statsTracker.maxFrameBytes) {
+        statsTracker.maxFrameBytes = raw.length;
+      }
       const msg = JSON.parse(raw.toString('utf8'));
 
       if (msg.type === S2C_TYPES.ERROR) {
@@ -118,11 +121,21 @@ function openLoadClient(port, statsTracker) {
         if (eff?.length) client.effectiveDirs = eff;
       } else if (msg.type === S2C_TYPES.STATE_SNAPSHOT) {
         client.snapshotsReceived += 1;
+        // Auto-confirm any cooperative stage prompt (e.g., stage2_repent / stage3_repent / stage_briefing_confirm)
+        if (msg.promptId && client.lastConfirmedPrompt !== `${msg.stage}:${msg.promptId}`) {
+          client.lastConfirmedPrompt = `${msg.stage}:${msg.promptId}`;
+          ws.send(
+            JSON.stringify({
+              type: C2S_TYPES.SYNC_CONFIRM,
+              promptId: msg.promptId,
+            })
+          );
+        }
+
         const now = performance.now();
         if (lastSnapshotHr !== null && statsTracker.measuringActive) {
           const intervalMs = now - lastSnapshotHr;
           const jitterMs = Math.abs(intervalMs - 50);
-          // Sample 1-in-8 intervals to keep array compact over 200*20*30 = 120,000 frames
           if ((client.snapshotsReceived & 7) === 0) {
             statsTracker.snapshotJitterMs.push(jitterMs);
           }
@@ -151,14 +164,17 @@ function openLoadClient(port, statsTracker) {
       }
     });
 
-    client.waitFor = (type, timeoutMs = 8000) =>
-      new Promise((res, rej) => {
+    client.waitFor = (typeOrPred, timeoutMs = 8000) => {
+      const pred =
+        typeof typeOrPred === 'function' ? typeOrPred : (m) => m.type === typeOrPred;
+      return new Promise((res, rej) => {
         const timer = setTimeout(
-          () => rej(new Error(`Timeout waiting for ${type}`)),
+          () => rej(new Error(`Timeout waiting for ${typeOrPred}`)),
           timeoutMs
         );
-        waiters.push({ pred: (m) => m.type === type, res, timer });
+        waiters.push({ pred, res, timer });
       });
+    };
 
     ws.once('open', () => resolve(client));
     ws.once('error', reject);
@@ -167,7 +183,7 @@ function openLoadClient(port, statsTracker) {
 
 async function main() {
   console.log(
-    `[load-test-200p] Booting isolated server & spinning up ${ROOM_PLAN.length} rooms / 200 concurrent players for ${DURATION_MS / 1000}s...`
+    `[load-test-200p] Booting isolated v2.1 server & spinning up ${ROOM_PLAN.length} rooms / 200 concurrent players across 8 48x48 sub-stages for ${DURATION_MS / 1000}s...`
   );
 
   const { child, port, getStderr } = await startIsolatedServer();
@@ -183,18 +199,23 @@ async function main() {
     totalMessagesSent: 0,
     totalMessagesReceived: 0,
     totalBytesReceived: 0,
+    maxFrameBytes: 0,
+    stageDistribution: {},
   };
 
   const allClients = [];
 
   try {
-    // 1. Ramp up 60 rooms (200 WebSocket connections) in parallel batches of 15 rooms
+    // 1. Ramp up 60 rooms (200 WebSocket connections) across STAGE_1_1..STAGE_4_2 & confirm STAGE_BRIEFING
     for (let batchStart = 0; batchStart < ROOM_PLAN.length; batchStart += 15) {
       const slice = ROOM_PLAN.slice(batchStart, batchStart + 15);
       await Promise.all(
         slice.map(async (playerCount, offset) => {
           const roomIdx = batchStart + offset;
           const targetStage = ARCADE_STAGES[roomIdx % ARCADE_STAGES.length];
+          statsTracker.stageDistribution[targetStage] =
+            (statsTracker.stageDistribution[targetStage] || 0) + 1;
+
           const roomClients = await Promise.all(
             Array.from({ length: playerCount }, () => openLoadClient(port, statsTracker))
           );
@@ -207,7 +228,7 @@ async function main() {
               nickname: `방장${roomIdx + 1}`,
               solo: false,
               debugStage: targetStage,
-              windSeed: 1000 + roomIdx,
+              windSeed: 2000 + roomIdx,
             })
           );
           const joined = await hostJoinedP;
@@ -231,15 +252,31 @@ async function main() {
             })
           );
 
-          const initWaiters = roomClients.map((c) => c.waitFor(S2C_TYPES.STAGE_INIT));
+          const briefWaiters = roomClients.map((c) =>
+            c.waitFor((m) => m.type === S2C_TYPES.STAGE_INIT && m.phase === 'STAGE_BRIEFING')
+          );
           host.ws.send(
             JSON.stringify({
               type: C2S_TYPES.START_GAME,
               debugStage: targetStage,
-              windSeed: 1000 + roomIdx,
+              windSeed: 2000 + roomIdx,
             })
           );
-          await Promise.all(initWaiters);
+          await Promise.all(briefWaiters);
+
+          // All players in the room confirm STAGE_BRIEFING -> enters live 48x48 PLAYING simulation!
+          const playingWaiters = roomClients.map((c) =>
+            c.waitFor((m) => m.type === S2C_TYPES.STAGE_INIT && m.phase === 'PLAYING')
+          );
+          for (const c of roomClients) {
+            c.ws.send(
+              JSON.stringify({
+                type: C2S_TYPES.SYNC_CONFIRM,
+                promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
+              })
+            );
+          }
+          await Promise.all(playingWaiters);
 
           allClients.push(...roomClients);
         })
@@ -248,14 +285,13 @@ async function main() {
 
     assert.equal(allClients.length, 200, 'Must connect all 200 WebSocket players');
 
-    // Verify initial /healthz shows 60 rooms and 200 connected clients
     const initialHealth = await fetch(`http://127.0.0.1:${port}/healthz`).then((r) => r.json());
     assert.equal(initialHealth.activeRooms, 60);
     assert.equal(initialHealth.connectedClients, 200);
     statsTracker.healthSamples.push(initialHealth);
 
     console.log(
-      `[load-test-200p] All 60 rooms / 200 players active! Running 20Hz input stress for ${DURATION_MS / 1000}s...`
+      `[load-test-200p] All 60 rooms / 200 players in PLAYING across 8 sub-stages! Running 20Hz input stress for ${DURATION_MS / 1000}s...`
     );
 
     // 2. Drive 20Hz directional inputs across all 200 clients + periodic RTT ping & /healthz sampling
@@ -271,16 +307,16 @@ async function main() {
 
         c.seq += 1;
         const allowed = c.effectiveDirs.length > 0 ? c.effectiveDirs : DIRS;
-        const chosenDir = allowed[(driverTick + i) % allowed.length];
-        const holdUp = allowed.includes('UP') && driverTick % 5 !== 0;
+        const phase = Math.floor(driverTick / 25); // rotate sweep direction every 1.25s across 2D corridors
+        const chosenDir = allowed[(phase + i) % allowed.length];
 
         c.ws.send(
           JSON.stringify({
             type: C2S_TYPES.INPUT_STATE,
             seq: c.seq,
             dirs: {
-              UP: chosenDir === 'UP' || holdUp,
-              DOWN: chosenDir === 'DOWN' && !holdUp,
+              UP: chosenDir === 'UP',
+              DOWN: chosenDir === 'DOWN',
               LEFT: chosenDir === 'LEFT',
               RIGHT: chosenDir === 'RIGHT',
             },
@@ -289,7 +325,6 @@ async function main() {
         statsTracker.totalMessagesSent += 1;
       }
 
-      // Every 250ms (5 ticks), sample RTT across a rotating slice of 20 clients
       if (driverTick % 5 === 0) {
         const sliceOffset = (driverTick * 4) % allClients.length;
         for (let k = 0; k < 20; k += 1) {
@@ -358,9 +393,11 @@ async function main() {
 
     const report = {
       ok: true,
+      version: '2.1',
       durationSec: Math.round(actualDurationSec * 10) / 10,
       rooms: 60,
       roomBreakdown: '10x 2P + 20x 3P + 30x 4P',
+      stageDistribution: statsTracker.stageDistribution,
       concurrentPlayers: 200,
       inputRateHz: INPUT_HZ,
       unexpectedDrops: statsTracker.unexpectedDrops,
@@ -371,6 +408,7 @@ async function main() {
       serverTickDriftP99Ms: maxTickDriftP99Ms,
       snapshotJitterP95Ms: jitterP95Ms,
       avgSnapshotRateHz: avgSnapshotHz,
+      maxSnapshotFrameBytes: statsTracker.maxFrameBytes,
       totalInputsSent: statsTracker.totalMessagesSent,
       totalMessagesReceived: statsTracker.totalMessagesReceived,
       throughputMBps:
@@ -380,7 +418,6 @@ async function main() {
 
     console.log('[load-test-200p] Summary:\n' + JSON.stringify(report, null, 2));
 
-    // Hard assertions per Phase 5 gate criteria
     assert.equal(statsTracker.unexpectedDrops, 0, 'Must have 0 dropped WebSocket connections');
     assert.equal(statsTracker.socketErrors.length, 0, `Socket errors: ${statsTracker.socketErrors.join('; ')}`);
     assert.equal(statsTracker.protocolErrors.length, 0, `Protocol errors: ${statsTracker.protocolErrors.join('; ')}`);

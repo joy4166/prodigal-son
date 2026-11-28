@@ -1,23 +1,37 @@
 // tests/e2e-coop.test.mjs
-// Phase 5 Comprehensive Mobile Portrait (390x844) Multi-Mode Browser E2E Suite:
-// Covers 1P Solo Preview, 2P Axis-Swap Coop, 3P Rotating Dual-Key Full Journey, and 4P Clockwise Coop.
-// Strictly asserts 0 console.error, 0 pageerror, and 0 failed/404 network requests across all tabs!
+// Phase V2-5 Comprehensive Mobile Portrait (390x844 & 360x660) Multi-Mode Browser E2E Suite:
+// - 1P Solo Preview (STAGE_1 alias -> STAGE_1_1, STAGE_BRIEFING, 2D camera, multi-touch pointerId)
+// - 2P Coop (Lobby way_back_home_logo.png, even/odd sub-stage axis swap)
+// - 3P Full v2 Journey (Lobby -> Prologue Cut 3 interactive pouch & 2.8s coin showcase -> STAGE_BRIEFING ->
+//   all 8 sub-stage role rotations -> Stage 1-2 Throne spotlight & cutscene-locked D-Pad -> Stage 2-2 waving
+//   Father mirage & stage2_repent -> Stage 3-2 oasis mirages & stage3_repent -> Stage 4-2 40-shadow horde
+//   high-DPI guilt tags & barefoot Father Triple Shockwave -> Epilogue -> Starry Way Back Home LOGO_HOLD ->
+//   READY -> [ 타이틀로 돌아가기 ] clean Lobby reset)
+// - 4P Clockwise Coop across all 8 sub-stages + 360x660 zero-overflow check
+// Strictly asserts 0 console.error, 0 pageerror, 0 failed requests, and 0 HTTP >= 400 responses!
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
+import { ARCADE_STAGES, getAssignedDirections } from '../shared/constants.mjs';
 import { createGameServer } from '../server/index.mjs';
 
 const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-const MOBILE_CONTEXT = {
+const MOBILE_390 = {
   viewport: { width: 390, height: 844 },
   deviceScaleFactor: 2,
   isMobile: true,
   hasTouch: true,
 };
+const MOBILE_360 = {
+  viewport: { width: 360, height: 660 },
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+};
 
-async function createTrackedMobileTab(browser, baseUrl, query = '', diagnostics) {
-  const ctx = await browser.newContext(MOBILE_CONTEXT);
+async function createTrackedMobileTab(browser, baseUrl, query = '', diagnostics, ctxOpts = MOBILE_390) {
+  const ctx = await browser.newContext(ctxOpts);
   const page = await ctx.newPage();
 
   page.on('pageerror', (err) => {
@@ -29,7 +43,6 @@ async function createTrackedMobileTab(browser, baseUrl, query = '', diagnostics)
     }
   });
   page.on('requestfailed', (req) => {
-    // Ignore benign aborted navigations if page navigates intentionally
     const failure = req.failure()?.errorText || '';
     if (!failure.includes('ERR_ABORTED')) {
       diagnostics.failedRequests.push(`${req.method()} ${req.url()} -> ${failure}`);
@@ -45,7 +58,14 @@ async function createTrackedMobileTab(browser, baseUrl, query = '', diagnostics)
   return { ctx, page };
 }
 
-test('1P Solo, 2P Axis-Swap, 3P Rotating Full Journey, and 4P Clockwise Coop on 390x844 with zero errors', async (t) => {
+function stepSimSeconds(sim, seconds, dt = 1 / 30) {
+  const ticks = Math.round(seconds / dt);
+  for (let i = 0; i < ticks; i += 1) {
+    sim.step(dt);
+  }
+}
+
+test('v2.1 1P Solo, 2P Swap, 3P Full 8-Substage Journey + Starry Ending, and 4P Rotation on 390x844/360x660 with zero errors', async (t) => {
   const srv = createGameServer({ port: 0, host: '127.0.0.1' });
   const port = await srv.listen(0, '127.0.0.1');
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -68,7 +88,7 @@ test('1P Solo, 2P Axis-Swap, 3P Rotating Full Journey, and 4P Clockwise Coop on 
   });
 
   // -------------------------------------------------------------------------
-  // A. 1P Solo Preview Mode (?solo=1&debugStage=STAGE_1): Multi-touch pointerId diagonal
+  // A. 1P Solo Preview (?solo=1&debugStage=STAGE_1): Alias -> STAGE_1_1, Briefing & Multi-touch
   // -------------------------------------------------------------------------
   {
     const { ctx, page } = await createTrackedMobileTab(
@@ -79,18 +99,30 @@ test('1P Solo, 2P Axis-Swap, 3P Rotating Full Journey, and 4P Clockwise Coop on 
     );
     await page.waitForFunction(
       () =>
-        window.__GAME_STATE__?.stage === 'STAGE_1' &&
-        window.__GAME_STATE__?.phase === 'PLAYING' &&
+        window.__GAME_STATE__?.stage === 'STAGE_1_1' &&
+        window.__GAME_STATE__?.phase === 'STAGE_BRIEFING' &&
         window.__GAME_STATE__?.assetsReady === true,
       null,
-      { timeout: 6000 }
+      { timeout: 8000 }
     );
 
-    const soloDirs = await page.evaluate(() => window.__GAME_STATE__.effectiveDirs);
-    assert.deepEqual(soloDirs, ['UP', 'DOWN', 'LEFT', 'RIGHT']);
+    assert.equal(await page.locator('#stage-briefing-overlay').isVisible(), true);
+    await page.click('#btn-sync-confirm');
+    await page.waitForFunction(() => window.__GAME_STATE__?.phase === 'PLAYING');
+    assert.equal(await page.locator('#stage-briefing-overlay').isHidden(), true);
 
-    // Dispatch two simultaneous PointerEvents (pointerId 11 on UP, pointerId 12 on RIGHT)
-    // and verify lifting pointerId 12 preserves UP!
+    const soloState = await page.evaluate(() => ({
+      dirs: window.__GAME_STATE__.effectiveDirs,
+      camX: window.__GAME_STATE__.cameraX,
+      camY: window.__GAME_STATE__.cameraY,
+      wp: window.__GAME_STATE__.waypoint,
+    }));
+    assert.deepEqual(soloState.dirs, ['UP', 'DOWN', 'LEFT', 'RIGHT']);
+    assert.ok(soloState.camX >= 0 && soloState.camX <= 448);
+    assert.ok(soloState.camY >= 0 && soloState.camY <= 480);
+    assert.ok(soloState.wp && typeof soloState.wp.x === 'number');
+
+    // Simultaneous multi-touch PointerEvents (pointerId 11 UP + pointerId 12 RIGHT)
     await page.evaluate(() => {
       const upBtn = document.querySelector('[data-dir="UP"]');
       const rightBtn = document.querySelector('[data-dir="RIGHT"]');
@@ -124,10 +156,16 @@ test('1P Solo, 2P Axis-Swap, 3P Rotating Full Journey, and 4P Clockwise Coop on 
   }
 
   // -------------------------------------------------------------------------
-  // B. 2P Coop Mode: Verify orthogonal split & Stage 1 -> Stage 2 axis swap
+  // B. 2P Coop Mode: Verify Lobby Logo & Even/Odd Sub-Stage Orthogonal Swap
   // -------------------------------------------------------------------------
   {
     const t1 = await createTrackedMobileTab(browser, baseUrl, '', diagnostics);
+    const logoInfo = await t1.page.evaluate(() => {
+      const img = document.getElementById('lobby-logo-img');
+      return { complete: img?.complete, nw: img?.naturalWidth, nh: img?.naturalHeight };
+    });
+    assert.deepEqual(logoInfo, { complete: true, nw: 240, nh: 84 });
+
     await t1.page.fill('#nickname-input', '다윗');
     await t1.page.click('#btn-create-coop');
     await t1.page.waitForFunction(() => Boolean(window.__GAME_STATE__?.roomCode));
@@ -138,27 +176,22 @@ test('1P Solo, 2P Axis-Swap, 3P Rotating Full Journey, and 4P Clockwise Coop on 
     await t2.page.click('#btn-join-room');
     await t1.page.waitForFunction(() => window.__GAME_STATE__?.connectedCount === 2);
 
-    // Start directly at STAGE_1 via protocol
-    await t1.page.evaluate(() => {
-      window.__GAME_STATE__; // touch
-    });
     await t1.page.click('#btn-start-game');
     await t1.page.waitForFunction(() => window.__GAME_STATE__?.stage === 'PROLOGUE');
 
     const room2p = srv.roomManager.rooms.get(code2p);
-    room2p.sim.enterStage('STAGE_1');
+    room2p.sim.enterStage('STAGE_1_1');
     await Promise.all([
-      t1.page.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_1'),
-      t2.page.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_1'),
+      t1.page.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_1_1'),
+      t2.page.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_1_1'),
     ]);
     assert.deepEqual(await t1.page.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['UP', 'DOWN']);
     assert.deepEqual(await t2.page.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['LEFT', 'RIGHT']);
 
-    // Transition to STAGE_2 -> axes swap!
-    room2p.sim.enterStage('STAGE_2');
+    room2p.sim.enterStage('STAGE_1_2');
     await Promise.all([
-      t1.page.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_2'),
-      t2.page.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_2'),
+      t1.page.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_1_2'),
+      t2.page.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_1_2'),
     ]);
     assert.deepEqual(await t1.page.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['LEFT', 'RIGHT']);
     assert.deepEqual(await t2.page.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['UP', 'DOWN']);
@@ -168,7 +201,7 @@ test('1P Solo, 2P Axis-Swap, 3P Rotating Full Journey, and 4P Clockwise Coop on 
   }
 
   // -------------------------------------------------------------------------
-  // C. 3P Coop Full Journey & Explicit 4-Stage Key Rotation Verification
+  // C. 3P Full v2 Journey (Prologue Cut 3 Showcase -> 8 Sub-Stages -> Climaxes -> Starry Ending -> Reset)
   // -------------------------------------------------------------------------
   {
     const { ctx: c1, page: p1 } = await createTrackedMobileTab(browser, baseUrl, '', diagnostics);
@@ -196,111 +229,230 @@ test('1P Solo, 2P Axis-Swap, 3P Rotating Full Journey, and 4P Clockwise Coop on 
     await p3.click('#btn-join-room');
     await p1.waitForFunction(() => window.__GAME_STATE__?.connectedCount === 3);
 
-    // Prologue 4 cuts + [유산 수락하기]
-    await p1.click('#btn-start-game');
-    await p1.waitForFunction(() => window.__GAME_STATE__?.stage === 'PROLOGUE');
     const players = [p1, p2, p3];
-    for (let step = 0; step < 5; step += 1) {
-      const prev = await p1.evaluate(() => window.__GAME_STATE__?.activePromptId);
+    await p1.click('#btn-start-game');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.activePromptId === 'prologue_cut_0'))
+    );
+
+    // Cut 1 -> Cut 2 -> Cut 3 (prologue_accept)
+    for (const expectedNext of ['prologue_cut_1', 'prologue_accept']) {
       for (const pg of players) await pg.click('#btn-sync-confirm');
-      await p1.waitForFunction(
-        (prevId) =>
-          window.__GAME_STATE__?.stage === 'STAGE_1' ||
-          window.__GAME_STATE__?.activePromptId !== prevId,
-        prev
+      await Promise.all(
+        players.map((pg) =>
+          pg.waitForFunction((target) => window.__GAME_STATE__?.activePromptId === target, expectedNext)
+        )
       );
     }
 
+    // Confirm Cut 3 interactive pouch -> enters 2.8s PROLOGUE_DEPOSIT_SHOWCASE (null prompt, ₩ 100,000,000)
+    for (const pg of players) await pg.click('#btn-sync-confirm');
     await p1.waitForFunction(
-      () => window.__GAME_STATE__?.stage === 'STAGE_1' && window.__GAME_STATE__?.phase === 'PLAYING',
-      null,
-      { timeout: 6000 }
+      () =>
+        window.__GAME_STATE__?.phase === 'PROLOGUE_DEPOSIT_SHOWCASE' &&
+        window.__GAME_STATE__?.activePromptId === null &&
+        window.__GAME_STATE__?.stats?.wealth === 100_000_000
     );
+    assert.equal(await p1.locator('#btn-sync-confirm').isHidden(), true);
 
-    // STAGE_1 3P roles: P1=['UP','DOWN'], P2=['LEFT'], P3=['RIGHT']
-    assert.deepEqual(await p1.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['UP', 'DOWN']);
-    assert.deepEqual(await p2.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['LEFT']);
-    assert.deepEqual(await p3.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['RIGHT']);
-
-    // Cooperative diagonal movement: P1 holds UP + P2 holds LEFT
-    const startPos = await p1.evaluate(() => window.__GAME_STATE__.prodigal);
-    await p1.keyboard.down('ArrowUp');
-    await p2.keyboard.down('ArrowLeft');
-    await p1.waitForTimeout(400);
-    await p1.keyboard.up('ArrowUp');
-    await p2.keyboard.up('ArrowLeft');
-    const movedPos = await p1.evaluate(() => window.__GAME_STATE__.prodigal);
-    assert.ok(movedPos.y < startPos.y - 10);
-    assert.ok(movedPos.x < startPos.x - 8);
-
-    const roomRef = srv.roomManager.rooms.get(roomCode);
-
-    // STAGE_2 3P rotated roles: P1=['RIGHT'], P2=['LEFT','UP'], P3=['DOWN']
-    roomRef.sim.enterStage('STAGE_2');
+    // Auto-advances after 2.8s showcase to Cut 4 (prologue_cut_3)
     await Promise.all(
-      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_2'))
-    );
-    assert.deepEqual(await p1.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['RIGHT']);
-    assert.deepEqual(await p2.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['LEFT', 'UP']);
-    assert.deepEqual(await p3.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['DOWN']);
-
-    // STAGE_3 3P rotated roles: P1=['DOWN'], P2=['LEFT'], P3=['UP','RIGHT'] + Repentance Sync
-    roomRef.sim.enterStage('STAGE_3');
-    await Promise.all(
-      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_3'))
-    );
-    assert.deepEqual(await p1.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['DOWN']);
-    assert.deepEqual(await p2.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['LEFT']);
-    assert.deepEqual(await p3.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['UP', 'RIGHT']);
-
-    roomRef.sim.phase = 'PLAYING';
-    roomRef.sim.prodigal.x = 160;
-    roomRef.sim.prodigal.y = 110;
-    roomRef.sim.step(1 / 30);
-    await Promise.all(
-      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.activePromptId === 'stage3_repent'))
+      players.map((pg) =>
+        pg.waitForFunction(() => window.__GAME_STATE__?.activePromptId === 'prologue_cut_3', null, {
+          timeout: 6000,
+        })
+      )
     );
     for (const pg of players) await pg.click('#btn-sync-confirm');
 
-    // STAGE_4 3P rotated roles: P1=['UP','LEFT'], P2=['RIGHT'], P3=['DOWN'] + Father's Barefoot Rescue
+    // Enters STAGE_1_1 in STAGE_BRIEFING
     await Promise.all(
-      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_4'))
+      players.map((pg) =>
+        pg.waitForFunction(
+          () =>
+            window.__GAME_STATE__?.stage === 'STAGE_1_1' &&
+            window.__GAME_STATE__?.phase === 'STAGE_BRIEFING'
+        )
+      )
     );
-    assert.deepEqual(await p1.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['UP', 'LEFT']);
-    assert.deepEqual(await p2.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['RIGHT']);
-    assert.deepEqual(await p3.evaluate(() => window.__GAME_STATE__.effectiveDirs), ['DOWN']);
+    for (const pg of players) await pg.click('#btn-sync-confirm');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.phase === 'PLAYING'))
+    );
 
-    roomRef.sim.phase = 'PLAYING';
-    roomRef.sim.prodigal.x = 160;
-    roomRef.sim.prodigal.y = 220;
+    // Cooperative 2D movement in STAGE_1_1 (P1=['UP','DOWN'], P2=['LEFT'], P3=['RIGHT'])
+    const startPos = await p1.evaluate(() => window.__GAME_STATE__.prodigal);
+    await p3.keyboard.down('ArrowRight');
+    await p1.waitForTimeout(320);
+    await p3.keyboard.up('ArrowRight');
+    const movedPos = await p1.evaluate(() => window.__GAME_STATE__.prodigal);
+    assert.ok(movedPos.x > startPos.x + 8, 'P3 ArrowRight must move Prodigal east in 2D Stage 1-1');
+
+    const roomRef = srv.roomManager.rooms.get(roomCode);
+
+    // Verify all 8 sub-stage 3P role rotations match getAssignedDirections(3, stageId, slot)
+    for (const stageId of ARCADE_STAGES) {
+      roomRef.sim.enterStage(stageId);
+      await Promise.all(
+        players.map((pg) =>
+          pg.waitForFunction((target) => window.__GAME_STATE__?.stage === target, stageId)
+        )
+      );
+      for (let slot = 0; slot < 3; slot += 1) {
+        const eff = await players[slot].evaluate(() => window.__GAME_STATE__.effectiveDirs);
+        assert.deepEqual(eff, getAssignedDirections(3, stageId, slot), `3P ${stageId} slot ${slot}`);
+      }
+    }
+
+    // Stage 1-2 Throne Spotlight & Cutscene-Locked D-Pad verification
+    roomRef.sim.enterStage('STAGE_1_2');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_1_2'))
+    );
+    for (const pg of players) await pg.click('#btn-sync-confirm');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.phase === 'PLAYING'))
+    );
+    roomRef.sim.prodigal.x = 384;
+    roomRef.sim.prodigal.y = 136;
+    stepSimSeconds(roomRef.sim, 5.6); // into Beat 3 (SPOTLIGHT_ISOLATE)
+    await p1.waitForFunction(
+      () =>
+        window.__GAME_STATE__?.phase === 'BANKRUPTCY_CLIMAX' &&
+        window.__GAME_STATE__?.climaxBeat === 3 &&
+        window.__GAME_STATE__?.prodigal?.spriteKey === 'prodigal_ragged'
+    );
+    const padLocked12 = await p1.evaluate(() =>
+      document.getElementById('touch-pad-container')?.classList.contains('is-cutscene-locked')
+    );
+    assert.equal(padLocked12, true);
+    stepSimSeconds(roomRef.sim, 4.2); // finishes Beat 4 drop -> enters STAGE_2_1
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_2_1'))
+    );
+
+    // Stage 2-2 Waving Father Mirage -> STAGE2_REPENT cooperative sync -> STAGE_3_1
+    roomRef.sim.enterStage('STAGE_2_2');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_2_2'))
+    );
+    for (const pg of players) await pg.click('#btn-sync-confirm');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.phase === 'PLAYING'))
+    );
+    roomRef.sim.prodigal.x = 384;
+    roomRef.sim.prodigal.y = 132;
+    stepSimSeconds(roomRef.sim, 2.0); // triggers mirage climax + 1.8s crumble -> stage2_repent
+    await Promise.all(
+      players.map((pg) =>
+        pg.waitForFunction(() => window.__GAME_STATE__?.activePromptId === 'stage2_repent')
+      )
+    );
+    for (const pg of players) await pg.click('#btn-sync-confirm');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_3_1'))
+    );
+
+    // Stage 3-2 Repentance Ridge -> STAGE3_REPENT cooperative sync -> STAGE_4_1
+    roomRef.sim.enterStage('STAGE_3_2');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_3_2'))
+    );
+    for (const pg of players) await pg.click('#btn-sync-confirm');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.phase === 'PLAYING'))
+    );
+    roomRef.sim.prodigal.x = 384;
+    roomRef.sim.prodigal.y = 96;
     roomRef.sim.step(1 / 30);
+    await Promise.all(
+      players.map((pg) =>
+        pg.waitForFunction(() => window.__GAME_STATE__?.activePromptId === 'stage3_repent')
+      )
+    );
+    for (const pg of players) await pg.click('#btn-sync-confirm');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_4_1'))
+    );
 
-    await p1.waitForFunction(() => window.__GAME_STATE__?.stage === 'EPILOGUE', null, {
-      timeout: 12000,
-    });
+    // Stage 4-2 40-Shadow Horde Guilt Tags -> Father Triple Shockwave -> 12s Restoration -> EPILOGUE
+    roomRef.sim.enterStage('STAGE_4_2');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'STAGE_4_2'))
+    );
+    for (const pg of players) await pg.click('#btn-sync-confirm');
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.phase === 'PLAYING'))
+    );
+    roomRef.sim.prodigal.x = 384;
+    roomRef.sim.prodigal.y = 248;
+    stepSimSeconds(roomRef.sim, 2.2); // Wave 1..3 (40 shadows) active in ENCIRCLEMENT_STUN
+    await p1.waitForFunction(
+      () =>
+        window.__GAME_STATE__?.phase === 'ENCIRCLEMENT_STUN' &&
+        document.querySelectorAll('#guilt-tags-layer .guilt-tag-pill:not([hidden])').length >= 5
+    );
+    assert.equal(await p1.locator('#world-speech-bubble').isHidden(), true);
 
-    for (let step = 0; step < 5; step += 1) {
-      const prev = await p1.evaluate(() => window.__GAME_STATE__?.activePromptId);
+    stepSimSeconds(roomRef.sim, 8.6); // into FATHER_RESCUE Triple Golden Shockwaves
+    await p1.waitForFunction(
+      () =>
+        window.__GAME_STATE__?.phase === 'FATHER_RESCUE' &&
+        (window.__GAME_STATE__?.shockwavesCount ?? 0) >= 2
+    );
+
+    stepSimSeconds(roomRef.sim, 15.0); // finishes shockwaves + 12.0s restoration -> EPILOGUE
+    await Promise.all(
+      players.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'EPILOGUE'))
+    );
+
+    // Epilogue 4 cuts -> Minimalist Starry Way Back Home Ending
+    for (const expectedPrompt of ['epilogue_cut_1', 'epilogue_cut_2', 'epilogue_complete']) {
       for (const pg of players) await pg.click('#btn-sync-confirm');
-      await p1.waitForFunction(
-        (prevId) =>
-          window.__GAME_STATE__?.roomState === 'COMPLETE' ||
-          window.__GAME_STATE__?.activePromptId !== prevId,
-        prev
+      await Promise.all(
+        players.map((pg) =>
+          pg.waitForFunction((target) => window.__GAME_STATE__?.activePromptId === target, expectedPrompt)
+        )
       );
     }
-    await p1.waitForFunction(() => window.__GAME_STATE__?.roomState === 'COMPLETE');
-    assert.equal(await p1.locator('#screen-complete .questions-section').isVisible(), true);
+    for (const pg of players) await pg.click('#btn-sync-confirm');
+
+    await p1.waitForFunction(
+      () =>
+        window.__GAME_STATE__?.roomState === 'COMPLETE' &&
+        window.__GAME_STATE__?.endingPhase === 'LOGO_HOLD'
+    );
+    assert.equal(await p1.locator('#screen-complete').isVisible(), true);
+    assert.equal(await p1.locator('#btn-return-title').isDisabled(), true);
+
+    // Wait through 2.8s pure logo hold + 1.0s fade-in -> 3.8s READY unlock
+    await p1.waitForFunction(() => window.__GAME_STATE__?.endingPhase === 'READY', null, {
+      timeout: 6000,
+    });
+    assert.equal(await p1.locator('#btn-return-title').isDisabled(), false);
+
+    // Click [ 타이틀로 돌아가기 ] -> cleanly returns to Lobby Entry & clears sessionStorage
+    await p1.click('#btn-return-title');
+    await p1.waitForFunction(
+      () =>
+        window.__GAME_STATE__?.roomState === 'LOBBY' &&
+        window.__GAME_STATE__?.roomCode === null
+    );
+    assert.equal(await p1.locator('#lobby-entry-panel').isVisible(), true);
+    const storedAfterLeave = await p1.evaluate(() =>
+      sessionStorage.getItem('rotp_reconnect_session_v1')
+    );
+    assert.equal(storedAfterLeave, null);
 
     await Promise.all([c1.close(), c2.close(), c3.close()]);
   }
 
   // -------------------------------------------------------------------------
-  // D. 4P Full Coop Mode: Verify 1-Key-Per-Player Clockwise Rotation Across All 4 Stages
+  // D. 4P Clockwise Coop Across All 8 Sub-Stages + 360x660 Compact Zero-Overflow Check
   // -------------------------------------------------------------------------
   {
     const tabs = [];
-    const hostTab = await createTrackedMobileTab(browser, baseUrl, '', diagnostics);
+    const hostTab = await createTrackedMobileTab(browser, baseUrl, '', diagnostics, MOBILE_360);
     tabs.push(hostTab);
     await hostTab.page.fill('#nickname-input', '마태');
     await hostTab.page.click('#btn-create-coop');
@@ -319,28 +471,31 @@ test('1P Solo, 2P Axis-Swap, 3P Rotating Full Journey, and 4P Clockwise Coop on 
     await hostTab.page.waitForFunction(() => window.__GAME_STATE__?.stage === 'PROLOGUE');
 
     const room4p = srv.roomManager.rooms.get(code4p);
-    const expected4p = {
-      STAGE_1: [['UP'], ['RIGHT'], ['DOWN'], ['LEFT']],
-      STAGE_2: [['RIGHT'], ['DOWN'], ['LEFT'], ['UP']],
-      STAGE_3: [['DOWN'], ['LEFT'], ['UP'], ['RIGHT']],
-      STAGE_4: [['LEFT'], ['UP'], ['RIGHT'], ['DOWN']],
-    };
-
-    for (const [st, dirsBySlot] of Object.entries(expected4p)) {
+    for (const st of ARCADE_STAGES) {
       room4p.sim.enterStage(st);
       await Promise.all(
         tabs.map((tb) => tb.page.waitForFunction((target) => window.__GAME_STATE__?.stage === target, st))
       );
       for (let s = 0; s < 4; s += 1) {
         const eff = await tabs[s].page.evaluate(() => window.__GAME_STATE__.effectiveDirs);
-        assert.deepEqual(eff, dirsBySlot[s], `4P ${st} slot ${s} mismatch`);
+        assert.deepEqual(eff, getAssignedDirections(4, st, s), `4P ${st} slot ${s} mismatch`);
       }
     }
+
+    // Verify 0px vertical overflow on 360x660 compact viewport during 4P STAGE_4_2 briefing
+    const compactCheck = await hostTab.page.evaluate(() => ({
+      docScrollH: document.documentElement.scrollHeight,
+      winH: window.innerHeight,
+      titleTruncated:
+        document.getElementById('hud-stage-title').scrollWidth >
+        document.getElementById('hud-stage-title').clientWidth,
+    }));
+    assert.equal(compactCheck.docScrollH, compactCheck.winH);
+    assert.equal(compactCheck.titleTruncated, false);
 
     await Promise.all(tabs.map((tb) => tb.ctx.close()));
   }
 
-  // Zero-error gate assertions across all 10 mobile tabs opened in this E2E run!
   assert.deepEqual(diagnostics.pageErrors, [], `Page errors: ${diagnostics.pageErrors.join(' | ')}`);
   assert.deepEqual(diagnostics.consoleErrors, [], `Console errors: ${diagnostics.consoleErrors.join(' | ')}`);
   assert.deepEqual(diagnostics.failedRequests, [], `Failed requests: ${diagnostics.failedRequests.join(' | ')}`);

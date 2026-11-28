@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "palette": [
     "#4E393B",
     "#332429",
@@ -297,7 +297,7 @@
             2,
             1
           ],
-          "idleFrame": 0,
+          "idleFrame": 1,
           "fps": 6
         }
       }
@@ -1373,6 +1373,471 @@
           ],
           "idleFrame": 2,
           "fps": 1
+        }
+      }
+    },
+    "timed_switch": {
+      "file": "/assets/sprites/timed_switch.png",
+      "category": "prop",
+      "frameWidth": 24,
+      "frameHeight": 24,
+      "columns": 2,
+      "rows": 1,
+      "anchor": {
+        "x": 12,
+        "y": 16
+      },
+      "hitbox": {
+        "offsetX": -8,
+        "offsetY": -8,
+        "width": 16,
+        "height": 12
+      },
+      "animations": {
+        "unpressed": {
+          "row": 0,
+          "frames": [
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 1
+        },
+        "ticking": {
+          "row": 0,
+          "frames": [
+            0,
+            1
+          ],
+          "idleFrame": 1,
+          "fps": 8
+        }
+      }
+    },
+    "timed_gate": {
+      "file": "/assets/sprites/timed_gate.png",
+      "category": "prop",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "columns": 2,
+      "rows": 1,
+      "anchor": {
+        "x": 16,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -16,
+        "offsetY": -14,
+        "width": 32,
+        "height": 16
+      },
+      "animations": {
+        "closed": {
+          "row": 0,
+          "frames": [
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 1
+        },
+        "open": {
+          "row": 0,
+          "frames": [
+            1
+          ],
+          "idleFrame": 1,
+          "fps": 1
+        }
+      }
+    },
+    "slippery_puddle": {
+      "file": "/assets/sprites/slippery_puddle.png",
+      "category": "prop",
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "columns": 2,
+      "rows": 2,
+      "anchor": {
+        "x": 8,
+        "y": 8
+      },
+      "hitbox": {
+        "offsetX": -8,
+        "offsetY": -8,
+        "width": 16,
+        "height": 16
+      },
+      "animations": {
+        "wine": {
+          "row": 0,
+          "frames": [
+            0,
+            1
+          ],
+          "idleFrame": 0,
+          "fps": 3
+        },
+        "mud": {
+          "row": 1,
+          "frames": [
+            0,
+            1
+          ],
+          "idleFrame": 0,
+          "fps": 2
+        }
+      }
+    },
+    "current_tile": {
+      "file": "/assets/sprites/current_tile.png",
+      "category": "prop",
+      "frameWidth": 16,
+      "frameHeight": 16,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 8,
+        "y": 8
+      },
+      "hitbox": {
+        "offsetX": -8,
+        "offsetY": -8,
+        "width": 16,
+        "height": 16
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            0,
+            1,
+            2
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            0,
+            1,
+            2
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            0,
+            1,
+            2
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            0,
+            1,
+            2
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        }
+      }
+    },
+    "bouncer_guard": {
+      "file": "/assets/sprites/bouncer_guard.png",
+      "category": "hazard",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 4,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -6,
+        "offsetY": -8,
+        "width": 12,
+        "height": 10
+      },
+      "animations": {
+        "down": {
+          "row": 0,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "left": {
+          "row": 1,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "right": {
+          "row": 2,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        },
+        "up": {
+          "row": 3,
+          "frames": [
+            1,
+            0,
+            2,
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 8
+        }
+      }
+    },
+    "hay_shelter": {
+      "file": "/assets/sprites/hay_shelter.png",
+      "category": "prop",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "columns": 2,
+      "rows": 2,
+      "anchor": {
+        "x": 16,
+        "y": 26
+      },
+      "hitbox": {
+        "offsetX": -14,
+        "offsetY": -12,
+        "width": 28,
+        "height": 16
+      },
+      "animations": {
+        "curtain_idle": {
+          "row": 0,
+          "frames": [
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 1
+        },
+        "curtain_occupied": {
+          "row": 0,
+          "frames": [
+            1
+          ],
+          "idleFrame": 1,
+          "fps": 1
+        },
+        "hay_idle": {
+          "row": 1,
+          "frames": [
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 1
+        },
+        "hay_occupied": {
+          "row": 1,
+          "frames": [
+            1
+          ],
+          "idleFrame": 1,
+          "fps": 1
+        }
+      }
+    },
+    "rolling_barrel": {
+      "file": "/assets/sprites/rolling_barrel.png",
+      "category": "hazard",
+      "frameWidth": 24,
+      "frameHeight": 24,
+      "columns": 4,
+      "rows": 2,
+      "anchor": {
+        "x": 12,
+        "y": 18
+      },
+      "hitbox": {
+        "offsetX": -9,
+        "offsetY": -9,
+        "width": 18,
+        "height": 14
+      },
+      "animations": {
+        "roll_cask": {
+          "row": 0,
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "idleFrame": 0,
+          "fps": 12
+        },
+        "roll_boulder": {
+          "row": 1,
+          "frames": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "idleFrame": 0,
+          "fps": 12
+        }
+      }
+    },
+    "sand_whirlwind": {
+      "file": "/assets/sprites/sand_whirlwind.png",
+      "category": "hazard",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "columns": 4,
+      "rows": 1,
+      "anchor": {
+        "x": 16,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -10,
+        "offsetY": -10,
+        "width": 20,
+        "height": 16
+      },
+      "animations": {
+        "condensing": {
+          "row": 0,
+          "frames": [
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 6
+        },
+        "active": {
+          "row": 0,
+          "frames": [
+            1,
+            2
+          ],
+          "idleFrame": 1,
+          "fps": 12
+        },
+        "fading": {
+          "row": 0,
+          "frames": [
+            3
+          ],
+          "idleFrame": 3,
+          "fps": 4
+        }
+      }
+    },
+    "guilt_echo": {
+      "file": "/assets/sprites/guilt_echo.png",
+      "category": "hazard",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 2,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -8,
+        "offsetY": -9,
+        "width": 16,
+        "height": 12
+      },
+      "animations": {
+        "demand_idle": {
+          "row": 0,
+          "frames": [
+            0,
+            1
+          ],
+          "idleFrame": 0,
+          "fps": 5
+        },
+        "demand_dissolve": {
+          "row": 0,
+          "frames": [
+            2
+          ],
+          "idleFrame": 2,
+          "fps": 4
+        },
+        "squander_idle": {
+          "row": 1,
+          "frames": [
+            0,
+            1
+          ],
+          "idleFrame": 0,
+          "fps": 5
+        },
+        "squander_dissolve": {
+          "row": 1,
+          "frames": [
+            2
+          ],
+          "idleFrame": 2,
+          "fps": 4
+        }
+      }
+    },
+    "memory_lantern": {
+      "file": "/assets/sprites/memory_lantern.png",
+      "category": "prop",
+      "frameWidth": 24,
+      "frameHeight": 32,
+      "columns": 3,
+      "rows": 1,
+      "anchor": {
+        "x": 12,
+        "y": 28
+      },
+      "hitbox": {
+        "offsetX": -10,
+        "offsetY": -10,
+        "width": 20,
+        "height": 14
+      },
+      "animations": {
+        "unlit": {
+          "row": 0,
+          "frames": [
+            0
+          ],
+          "idleFrame": 0,
+          "fps": 1
+        },
+        "lit": {
+          "row": 0,
+          "frames": [
+            1,
+            2
+          ],
+          "idleFrame": 1,
+          "fps": 6
         }
       }
     }

@@ -542,11 +542,11 @@ function drawTorsoAndArms(fc, spec, dir, col, torsoY, stride) {
     const armXLeft = 12 - halfW - 1;
     const armXRight = 11 + halfW + 1;
 
-    if (spec.raisedGoblet || spec.raisedTorch || spec.dancerTambourine) {
+    if (spec.raisedGoblet || spec.raisedTorch || spec.dancerTambourine || spec.guardLantern) {
       const propSideX = dir === 'down' ? armXLeft - 1 : armXRight;
       const otherX = dir === 'down' ? armXRight : armXLeft;
-      fc.rect(propSideX, torsoY - 3, 2, 5, spec.sleeveHi || spec.tunicHi);
-      fc.set(propSideX, torsoY - 4, C.SKIN_HI);
+      fc.rect(propSideX, torsoY - (spec.guardLantern ? 1 : 3), 2, 5, spec.sleeveHi || spec.tunicHi);
+      fc.set(propSideX, torsoY - (spec.guardLantern ? 2 : 4), C.SKIN_HI);
       fc.rect(otherX, torsoY + 1 + rArmSwing, 2, 5, spec.tunicShade);
       if (dir === 'down') fc.set(otherX, torsoY + 6 + rArmSwing, C.SKIN_MID);
       return;
@@ -572,10 +572,10 @@ function drawTorsoAndArms(fc, spec, dir, col, torsoY, stride) {
     const armHi = spec.sleeveHi || spec.tunicHi;
     const armSh = spec.sleeveShade || spec.tunicShade;
 
-    if (spec.raisedGoblet || spec.raisedTorch || spec.dancerTambourine) {
+    if (spec.raisedGoblet || spec.raisedTorch || spec.dancerTambourine || spec.guardLantern) {
       const frontX = dir === 'left' ? 6 : 16;
-      fc.rect(frontX, torsoY - 3, 2, 5, armHi);
-      fc.set(frontX, torsoY - 4, C.SKIN_HI);
+      fc.rect(frontX, torsoY - (spec.guardLantern ? 1 : 3), 2, 5, armHi);
+      fc.set(frontX, torsoY - (spec.guardLantern ? 2 : 4), C.SKIN_HI);
       if (col === 1) fc.rect(12 - fSign * 4, torsoY + 2, 3, 4, armSh);
       else if (col === 2) fc.rect(11 + fSign * 1, torsoY + 3, 3, 3, armSh);
     } else if (spec.outstretchedScroll) {
@@ -642,7 +642,7 @@ function drawHeadAndHair(fc, spec, dir, col, headY) {
     fc.hline(15, 17, headY + 1, hSh);
     fc.hline(6, 8, headY + 2, hHi);
     fc.hline(15, 17, headY + 2, hSh);
-    if (!spec.headband && !spec.tallCap && !spec.pursuerCap) {
+    if (!spec.headband && !spec.tallCap && !spec.pursuerCap && !spec.guardHelmet) {
       fc.hline(9, 10, headY + 2, hHi);
       fc.set(10, headY + 3, hMid);
       fc.hline(13, 14, headY + 2, hMid);
@@ -813,6 +813,26 @@ function drawHeadAndHair(fc, spec, dir, col, headY) {
     fc.hline(px, px + pSign * 2, headY - 4, C.CRIMSON);
     fc.hline(px + pSign, px + pSign * 3, headY - 5, C.ROSE);
   }
+
+  if (spec.guardHelmet) {
+    // Royal Banquet Bouncer Guard: bronze-and-gold crested helmet + cheek guards!
+    fc.rect(6, headY - 2, 12, 4, C.GOLD_SH);
+    fc.rect(7, headY - 3, 10, 3, C.GOLD);
+    fc.hline(8, 13, headY - 3, C.GOLD_HI);
+    fc.hline(6, 17, headY + 1, C.BRONZE);
+    fc.hline(8, 15, headY + 2, C.GOLD);
+    // Bold crimson horsehair crest ridge
+    fc.rect(10, headY - 5, 4, 2, C.CRIMSON);
+    fc.hline(10, 12, headY - 5, C.ROSE);
+    if (dir === 'left' || dir === 'right') {
+      const backX = dir === 'left' ? 14 : 7;
+      fc.rect(backX, headY - 4, 3, 3, C.CRIMSON);
+    }
+    if (dir === 'down') {
+      fc.vline(6, headY + 2, headY + 6, C.GOLD_SH);
+      fc.vline(17, headY + 2, headY + 6, C.BRONZE);
+    }
+  }
 }
 
 function drawForegroundDetails(fc, spec, dir, col, headY, torsoY, stride) {
@@ -923,6 +943,31 @@ function drawForegroundDetails(fc, spec, dir, col, headY, torsoY, stride) {
       // Red arrest warrant in opposite hand (zero text!)
       fc.rect(17, torsoY + 3 - stride, 4, 4, C.CREAM);
       fc.rect(18, torsoY + 4 - stride, 2, 2, C.CRIMSON);
+    }
+  }
+
+  if (spec.guardLantern) {
+    // Brass oil lantern projecting golden vision_cone!
+    const lx = dir === 'down' ? 3 : dir === 'left' ? 2 : 18;
+    const ly = torsoY - 2;
+    if (dir !== 'up') {
+      fc.hline(lx + 1, lx + 2, ly, C.GOLD); // brass ring handle
+      fc.hline(lx, lx + 3, ly + 1, C.BRONZE); // lantern roof
+      fc.rect(lx, ly + 2, 4, 4, C.GOLD);
+      fc.rect(lx + 1, ly + 2, 2, 3, C.GOLD_HI);
+      fc.set(lx + 1 + (col % 2), ly + 3, C.CREAM);
+      fc.hline(lx, lx + 3, ly + 6, C.BRONZE); // lantern base
+      fc.set(lx, ly + 7, C.INK);
+      fc.set(lx + 3, ly + 7, C.INK);
+    } else {
+      fc.rect(18, torsoY - 1, 3, 4, C.GOLD);
+      fc.set(19, torsoY, C.GOLD_HI);
+    }
+    if (dir === 'down') {
+      // Gold cuirass shoulder pauldrons & belt buckle
+      fc.rect(7, torsoY, 3, 2, C.GOLD);
+      fc.rect(14, torsoY, 3, 2, C.GOLD_SH);
+      fc.rect(11, torsoY + 4, 2, 2, C.GOLD_HI);
     }
   }
 
@@ -1918,6 +1963,778 @@ function buildTrapAmbushSheet() {
 }
 
 // ============================================================================
+// 5B. V3.1 12-Gimmick Suite Sprite Builders (#29..#38 in ART_BIBLE.md v3.1 §3.1)
+// ============================================================================
+
+function buildTimedSwitchSheet() {
+  // #29 timed_switch: 24x24 (2x1), anchor (12, 16), hitbox (-8, -8, 16, 12)
+  // unpressed: [0], ticking: [0,1] idle 1 fps 8 — Golden Hourglass floor plate!
+  const sheet = new PixelCanvas(48, 24);
+
+  // Col 0: Unpressed raised bronze/mulberry plate with golden hourglass emblem
+  {
+    const fc = new PixelCanvas(24, 24);
+    fc.rect(2, 5, 20, 15, C.INK);
+    fc.rect(3, 6, 18, 13, C.BARK);
+    fc.rect(5, 5, 14, 10, C.BRONZE);
+    fc.hline(5, 18, 5, C.GOLD);
+    fc.rect(6, 6, 12, 8, C.MULBERRY);
+    fc.rect(5, 15, 14, 3, C.ESPRESSO);
+    // Crisp sculpted hourglass in center (x=9..14, y=7..13)
+    fc.hline(9, 14, 7, C.GOLD_HI);
+    fc.hline(10, 13, 8, C.GOLD);
+    fc.hline(10, 13, 9, C.OCHRE);
+    fc.hline(11, 12, 10, C.GOLD_HI);
+    fc.hline(10, 13, 11, C.BRONZE);
+    fc.hline(10, 13, 12, C.GOLD_SH);
+    fc.hline(9, 14, 13, C.GOLD);
+    sheet.blit(fc, 0, 0);
+  }
+
+  // Col 1: Ticking depressed plate with blazing hourglass & corner countdown pips!
+  {
+    const fc = new PixelCanvas(24, 24);
+    fc.rect(2, 5, 20, 15, C.INK);
+    fc.rect(3, 6, 18, 13, C.BARK);
+    fc.hline(3, 20, 6, C.ABYSS);
+    fc.rect(5, 7, 14, 10, C.CRIMSON);
+    fc.rect(6, 8, 12, 8, C.WINE);
+    // Glowing active hourglass streaming golden sand
+    fc.hline(9, 14, 8, C.CREAM);
+    fc.hline(10, 13, 9, C.GOLD_HI);
+    fc.hline(11, 12, 10, C.CREAM);
+    fc.hline(11, 12, 11, C.GOLD_HI);
+    fc.hline(10, 13, 12, C.GOLD_HI);
+    fc.hline(10, 13, 13, C.GOLD);
+    fc.hline(9, 14, 14, C.CREAM);
+    // 4 glowing countdown pips in corners
+    for (const [px, py] of [[6, 8], [17, 8], [6, 15], [17, 15]]) {
+      fc.set(px, py, C.GOLD_HI);
+    }
+    sheet.blit(fc, 24, 0);
+  }
+
+  return sheet;
+}
+
+function buildTimedGateSheet() {
+  // #30 timed_gate: 32x32 (2x1), anchor (16, 28), hitbox (-16, -14, 32, 16)
+  // Full 32px Zero Side-Gap bronze portcullis with amber hourglass/clock crest!
+  const sheet = new PixelCanvas(64, 32);
+
+  const drawBronzeArch = (fc, isOpen) => {
+    // Fluted dark-bronze & gold piers (x=0..4 and x=27..31)
+    for (const [px0, px1] of [[0, 4], [27, 31]]) {
+      fc.rect(px0, 2, 5, 27, C.INK);
+      fc.rect(px0 + 1, 3, 3, 25, C.BRONZE);
+      fc.vline(px0 + 1, 3, 27, C.OCHRE);
+      fc.hline(px0 + 1, px1 - 1, 3, C.GOLD);
+      fc.hline(px0, px1, 12, C.ESPRESSO);
+      fc.hline(px0, px1, 21, C.ESPRESSO);
+      fc.hline(px0, px1, 28, C.INK);
+    }
+    // Overhead bronze lintel (x=0..31, y=1..8)
+    fc.rect(0, 1, 32, 7, C.INK);
+    fc.rect(1, 2, 30, 5, C.BRONZE);
+    fc.hline(2, 29, 2, C.GOLD);
+    // Circular Amber Clockwork / Hourglass Crest at Crown (x=11..20, y=0..8)
+    fc.oval(15.5, 4, 4.8, 4.2, C.INK);
+    fc.oval(15.5, 4, 3.8, 3.2, C.GOLD);
+    fc.oval(15.5, 4, 2.5, 2.2, isOpen ? C.SPROUT : C.MULBERRY);
+    // Clock hands / hourglass gleam inside crest
+    fc.vline(15, 2, 4, C.CREAM);
+    fc.hline(15, 17, 4, isOpen ? C.GOLD_HI : C.CRIMSON);
+  };
+
+  // Col 0: Closed bronze spear portcullis + amber countdown lock bar
+  {
+    const fc = new PixelCanvas(32, 32);
+    drawBronzeArch(fc, false);
+    fc.rect(5, 8, 22, 21, C.ABYSS);
+    // 5 vertical bronze portcullis bars with silver spear tips
+    for (const bx of [7, 11, 15, 19, 23]) {
+      fc.vline(bx, 8, 25, C.GOLD_SH);
+      fc.vline(bx + 1, 8, 25, C.BRONZE);
+      fc.set(bx, 26, C.STONE_HI);
+      fc.set(bx + 1, 26, C.RAG);
+      fc.set(bx, 27, C.CREAM);
+    }
+    // Horizontal riveted crossbeams + amber seal
+    fc.rect(5, 11, 22, 2, C.BRONZE);
+    fc.rect(5, 16, 22, 3, C.GOLD_SH);
+    fc.hline(6, 25, 16, C.GOLD_HI);
+    fc.rect(13, 15, 6, 5, C.CRIMSON);
+    fc.rect(14, 16, 4, 3, C.GOLD_HI);
+    fc.hline(5, 26, 28, C.INK);
+    sheet.blit(fc, 0, 0);
+  }
+
+  // Col 1: Open! Portcullis raised into lintel, wide central passage clear!
+  {
+    const fc = new PixelCanvas(32, 32);
+    drawBronzeArch(fc, true);
+    // Raised spear tips peeking 2px under lintel (y=8..9)
+    for (const bx of [7, 11, 15, 19, 23]) {
+      fc.set(bx, 8, C.GOLD);
+      fc.set(bx, 9, C.CREAM);
+    }
+    // Side bronze guide rails flush against piers
+    fc.vline(5, 8, 27, C.BRONZE);
+    fc.vline(26, 8, 27, C.BRONZE);
+    sheet.blit(fc, 32, 0);
+  }
+
+  return sheet;
+}
+
+function buildSlipperyPuddleSheet() {
+  // #31 slippery_puddle: 16x16 (2x2 = 32x32), anchor (8, 8), hitbox (-8, -8, 16, 16)
+  // row 0: wine [0,1] fps 3; row 1: mud [0,1] fps 2 (seamless tileable!)
+  const sheet = new PixelCanvas(32, 32);
+
+  for (let col = 0; col < 2; col += 1) {
+    const shift = col * 3;
+
+    // Row 0: Stage 1 Spilled Banquet Wine Gloss
+    const wine = new PixelCanvas(16, 16);
+    wine.rect(0, 0, 16, 16, C.WINE);
+    wine.oval(5, 5, 4.5, 3.2, C.CRIMSON);
+    wine.oval(12, 12, 4.5, 3.2, C.MULBERRY);
+    wine.oval(12, 4, 3.0, 2.0, C.CRIMSON);
+    wine.oval(4, 12, 3.2, 2.0, C.MULBERRY);
+    // Diagonal wet specular sheen streaks
+    for (let i = 0; i < 5; i += 1) {
+      wine.set((2 + i + shift) % 16, (6 - Math.floor(i / 2) + 16) % 16, C.ROSE);
+      wine.set((9 + i + shift) % 16, (13 - Math.floor(i / 2) + 16) % 16, C.ROSE);
+    }
+    wine.set((4 + shift) % 16, 5, C.CREAM);
+    wine.set((11 + shift) % 16, 12, C.GOLD_HI);
+    sheet.blit(wine, col * 16, 0);
+
+    // Row 1: Stage 2 Slick Pigpen Mud Gloss
+    const mud = new PixelCanvas(16, 16);
+    mud.rect(0, 0, 16, 16, C.MUD);
+    mud.oval(5, 6, 4.8, 3.2, C.BARK);
+    mud.oval(12, 11, 4.5, 3.2, C.WOOD);
+    mud.oval(4, 13, 3.2, 2.0, C.WOOD);
+    for (let i = 0; i < 5; i += 1) {
+      mud.set((3 + i + shift) % 16, (4 + Math.floor(i / 2)) % 16, C.OCHRE);
+      mud.set((9 + i + shift) % 16, (11 + Math.floor(i / 2)) % 16, C.OCHRE);
+    }
+    mud.set((5 + shift) % 16, 4, C.SAND);
+    mud.set((11 + shift) % 16, 11, C.CREAM);
+    sheet.blit(mud, col * 16, 16);
+  }
+
+  return sheet;
+}
+
+function buildCurrentTileSheet() {
+  // #32 current_tile: 16x16 (3x4 = 48x64), anchor (8, 8), hitbox (-8, -8, 16, 16)
+  // rows 0..3: down, left, right, up; frames [0,1,2] fps 8
+  // Open/transparent background + zero side canal rails + clean modulo-16 wrapped warm chevrons
+  // so multi-tile zones tile seamlessly in X & Y over both Stage 2 mud sluices and Stage 3 sand streams!
+  const sheet = new PixelCanvas(48, 64);
+
+  const buildUpCurrentFrame = (phasePx) => {
+    const fc = new PixelCanvas(16, 16);
+
+    // Primary bold chevron (x = 3..12 -> 3px clear of left/right tile seams!)
+    const tip1 = (15 - (phasePx % 16) + 16) % 16;
+    for (let dx = -4; dx <= 5; dx += 1) {
+      // Symmetric 10px wide chevron centered at x = 7.5 (dx = -4..5 -> x = 3..12, dist = 0..4)
+      const dist = dx <= 0 ? -dx : dx - 1; // 4,3,2,1,0,0,1,2,3,4
+      const x = 7 + dx;
+      const yMain = (tip1 + dist) % 16;
+      const yGlow = (yMain + 1) % 16;
+      const yShadow = (yMain + 2) % 16;
+
+      fc.set(x, yShadow, C.ESPRESSO);
+      fc.set(x, yGlow, dist <= 1 ? C.CYAN : C.OCHRE);
+      fc.set(x, yMain, dist === 0 ? C.CREAM : dist <= 2 ? C.GOLD_HI : C.SAND);
+    }
+
+    // Secondary smaller trailing ripple chevron 8px behind (x = 5..10 -> 5px clear of side seams!)
+    const tip2 = (15 - ((phasePx + 8) % 16) + 16) % 16;
+    for (let dx = -2; dx <= 3; dx += 1) {
+      const dist = dx <= 0 ? -dx : dx - 1; // 2,1,0,0,1,2
+      const x = 7 + dx;
+      const yMain = (tip2 + dist) % 16;
+      const yShadow = (yMain + 1) % 16;
+
+      fc.set(x, yShadow, C.BARK);
+      fc.set(x, yMain, dist === 0 ? C.CYAN : C.SAND);
+    }
+
+    // Subtle open-water / sand-stream current flecks (never touching seams)
+    fc.set(2, (tip1 + 6) % 16, C.OCHRE);
+    fc.set(13, (tip2 + 5) % 16, C.CYAN);
+    return fc;
+  };
+
+  const rotateFromUp = (upCanvas, dir) => {
+    const dst = new PixelCanvas(16, 16);
+    for (let y = 0; y < 16; y += 1) {
+      for (let x = 0; x < 16; x += 1) {
+        const hex = upCanvas.get(x, y);
+        if (hex === null) continue;
+        if (dir === 'up') dst.set(x, y, hex);
+        else if (dir === 'down') dst.set(15 - x, 15 - y, hex);
+        else if (dir === 'left') dst.set(y, 15 - x, hex);
+        else if (dir === 'right') dst.set(15 - y, x, hex);
+      }
+    }
+    return dst;
+  };
+
+  const phases = [0, 5, 11];
+  const dirs = ['down', 'left', 'right', 'up'];
+  for (let row = 0; row < 4; row += 1) {
+    for (let col = 0; col < 3; col += 1) {
+      const upFrame = buildUpCurrentFrame(phases[col]);
+      const oriented = rotateFromUp(upFrame, dirs[row]);
+      sheet.blit(oriented, col * 16, row * 16);
+    }
+  }
+
+  return sheet;
+}
+
+function buildHayShelterSheet() {
+  // #34 hay_shelter: 32x32 (2x2 = 64x64), anchor (16, 26), hitbox (-14, -12, 28, 16)
+  // Row 0 (Stage 1 Grand Temple): curtain_idle [0], curtain_occupied [1] (crimson-gold silk drapery!)
+  // Row 1 (Stage 2 Pigpen): hay_idle [0], hay_occupied [1] (warm ochre straw haystack!)
+  const sheet = new PixelCanvas(64, 64);
+
+  // --- Row 0: Royal Crimson-Gold Banquet Drapery Shelter ---
+  for (let col = 0; col < 2; col += 1) {
+    const occupied = col === 1;
+    const fc = new PixelCanvas(32, 32);
+    fc.oval(16, 26.5, 13, 2.5, C.ESPRESSO);
+
+    // Ornate golden cornice rod & lotus finials (x=2..29, y=3..6)
+    fc.hline(3, 28, 4, C.GOLD_HI);
+    fc.hline(3, 28, 5, C.GOLD);
+    fc.rect(2, 3, 2, 4, C.GOLD_HI);
+    fc.rect(28, 3, 2, 4, C.GOLD);
+    // Scalloped golden valance along top (y=6..8)
+    fc.rect(4, 6, 24, 3, C.WINE);
+    for (let vx = 5; vx <= 25; vx += 4) {
+      fc.rect(vx, 6, 2, 2, C.GOLD);
+      fc.set(vx, 8, C.GOLD_HI);
+    }
+
+    if (!occupied) {
+      // Col 0 (`curtain_idle`): Parted velvet drapes revealing cozy shadowed sanctuary alcove!
+      fc.rect(10, 9, 12, 17, C.ABYSS);
+      fc.rect(12, 10, 8, 15, C.INK);
+      // Left & Right pleated crimson drapes tied back with golden cords
+      for (let y = 9; y <= 25; y += 1) {
+        const pinch = y >= 15 && y <= 18 ? 1 : 0;
+        const lw = 7 - pinch;
+        fc.hline(4, 4 + lw, y, C.CRIMSON);
+        fc.set(5, y, C.ROSE);
+        fc.set(4 + lw, y, C.MULBERRY);
+
+        fc.hline(27 - lw, 27, y, C.CRIMSON);
+        fc.set(27 - lw, y, C.MULBERRY);
+        fc.set(26, y, C.WINE);
+      }
+      // Golden tie-back cords & tassels
+      fc.hline(4, 10, 16, C.GOLD);
+      fc.vline(10, 17, 19, C.GOLD_HI);
+      fc.hline(21, 27, 16, C.GOLD);
+      fc.vline(21, 17, 19, C.GOLD_HI);
+      // Gold brocade bottom trim
+      fc.hline(4, 11, 25, C.GOLD);
+      fc.hline(20, 27, 25, C.GOLD);
+    } else {
+      // Col 1 (`curtain_occupied`): Crimson velvet folds parted around a 6px shadowed interior gap
+      // with two crisp #FFF6E3 peeking eyes sitting strictly INSIDE the dark gap (zero keyhole/T-bar!)
+      fc.rect(12, 9, 8, 17, C.INK);
+      fc.rect(13, 10, 6, 15, C.ABYSS);
+
+      for (let y = 9; y <= 25; y += 1) {
+        // Soft curved drape edges bowing gently open around y=13..18 where the player peeks out
+        const innerGapHalf = y >= 13 && y <= 18 ? 3 : 2; // x=13..18 (6px dark gap!) at eye level
+        const leftInner = 15 - innerGapHalf;
+        const rightInner = 16 + innerGapHalf;
+
+        fc.hline(4, leftInner, y, C.CRIMSON);
+        fc.set(5, y, C.ROSE);
+        fc.set(8, y, C.WINE);
+        fc.set(leftInner, y, C.MULBERRY);
+
+        fc.hline(rightInner, 27, y, C.CRIMSON);
+        fc.set(rightInner, y, C.MULBERRY);
+        fc.set(22, y, C.ROSE);
+        fc.set(25, y, C.WINE);
+      }
+
+      // Subtle prodigal head shadow contour & two crisp #FFF6E3 peeking eyes INSIDE the 6px dark gap!
+      fc.hline(14, 17, 13, C.BARK);
+      fc.set(14, 15, C.CREAM);
+      fc.set(17, 15, C.CREAM);
+      fc.set(14, 16, C.SKIN_SH);
+      fc.set(17, 16, C.SKIN_SH);
+
+      // Side golden tie-cords & continuous gold brocade bottom hem (no center T-bar!)
+      fc.hline(4, 9, 17, C.GOLD);
+      fc.hline(22, 27, 17, C.GOLD);
+      fc.hline(4, 13, 25, C.GOLD);
+      fc.hline(18, 27, 25, C.GOLD);
+    }
+
+    fc.applyWarmSelOut(2, 27);
+    sheet.blit(fc, col * 32, 0);
+  }
+
+  // --- Row 1: Stage 2 Cozy Golden-Ochre Haystack Shelter ---
+  for (let col = 0; col < 2; col += 1) {
+    const occupied = col === 1;
+    const fc = new PixelCanvas(32, 32);
+    const puff = occupied ? 1 : 0;
+
+    fc.oval(16, 25.5, 13.5, 3, C.MUD);
+    fc.oval(16, 19 - puff, 13, 7.5, C.WOOD);
+    fc.oval(16, 17 - puff, 11.5, 6.8, C.OCHRE);
+    fc.oval(15, 14 - puff, 8.5, 5.0, C.SAND);
+    fc.oval(14.5, 11.5 - puff, 5.0, 2.8, C.CREAM);
+
+    // Layered crisscrossing golden straw stalks & protruding wisps
+    const sheaves = [
+      [6, 18, 6, C.SAND], [19, 17, 7, C.SAND], [8, 14, 6, C.CREAM],
+      [16, 13, 6, C.SAND], [5, 21, 7, C.OCHRE], [20, 21, 6, C.OCHRE],
+      [11, 10 - puff, 5, C.CREAM], [16, 11 - puff, 5, C.SAND],
+    ];
+    for (const [sx, sy, len, hex] of sheaves) {
+      fc.hline(sx, sx + len - 1, sy, hex);
+    }
+    for (const [tx, ty] of [[2, 20], [29, 19], [4, 15], [27, 14], [12, 7 - puff], [19, 8 - puff]]) {
+      fc.set(tx, ty, C.SAND);
+    }
+
+    if (!occupied) {
+      // Col 0 (`hay_idle`): Warm dark thatch hollow (#6E472B / #4E393B — NEVER a pitch-black pit hole!)
+      fc.oval(16, 21.5, 4.8, 2.8, C.MUD);
+      fc.oval(16, 22.0, 3.4, 1.8, C.BARK);
+      fc.hline(12, 19, 19, C.OCHRE);
+      fc.hline(13, 15, 20, C.WOOD);
+      fc.hline(17, 19, 20, C.WOOD);
+      fc.hline(14, 17, 23, C.MUD);
+    } else {
+      // Col 1 (`hay_occupied`): Cozy shadowed thatch pocket framing two crisp #FFF6E3 peeking eyes!
+      fc.oval(16, 21.2, 4.8, 2.8, C.BARK);
+      fc.oval(16, 21.2, 3.6, 2.0, C.INK);
+      fc.hline(12, 19, 18, C.SAND);
+      fc.set(15, 19, C.OCHRE);
+      fc.set(14, 21, C.CREAM);
+      fc.set(17, 21, C.CREAM);
+      fc.set(9, 8, C.GOLD_HI);
+      fc.set(22, 9, C.GOLD_HI);
+    }
+
+    fc.applyWarmSelOut(5, 27);
+    sheet.blit(fc, col * 32, 32);
+  }
+
+  return sheet;
+}
+
+function buildRollingBarrelSheet() {
+  // #35 rolling_barrel: 24x24 (4x2 = 96x48), anchor (12, 18), hitbox (-9, -9, 18, 14)
+  // Row 0: roll_cask [0,1,2,3] fps 12 (Stage 1 oak wine cask)
+  // Row 1: roll_boulder [0,1,2,3] fps 12 (Stage 2/3 sandstone boulder)
+  const sheet = new PixelCanvas(96, 48);
+
+  // Row 0: Spinning Oak Wine Cask
+  for (let col = 0; col < 4; col += 1) {
+    const fc = new PixelCanvas(24, 24);
+    fc.oval(12, 19, 8.5, 2.2, C.ESPRESSO);
+
+    // Barrel cylinder body (x=4..19, y=6..18)
+    fc.oval(11.5, 12, 8.2, 6.5, C.MUD);
+    fc.oval(11.5, 11.5, 7.4, 5.6, C.WOOD);
+    fc.hline(6, 17, 7, C.OCHRE);
+    fc.hline(5, 18, 8, C.OCHRE);
+
+    // Rotating horizontal stave seams (scrolling 2px per frame!)
+    for (let sy = 7; sy <= 16; sy += 1) {
+      if ((sy + col) % 3 === 0) {
+        fc.hline(5, 18, sy, C.MUD);
+      }
+    }
+
+    // Twin iron/brass barrel hoops at x=6..7 and x=16..17
+    for (const hx of [6, 16]) {
+      fc.vline(hx, 6, 17, C.COBBLE);
+      fc.vline(hx + 1, 6, 17, C.STONE_HI);
+      fc.set(hx, 8 + (col % 3) * 3, C.GOLD_HI); // rotating brass rivet!
+    }
+
+    // Crimson wine bung plug orbiting vertically across the 4 frames!
+    const bungY = [8, 11, 15, 6][col];
+    if (bungY <= 15) {
+      fc.rect(11, bungY, 2, 2, C.CRIMSON);
+      fc.set(11, bungY, C.ROSE);
+    }
+
+    fc.applyWarmSelOut(4, 20);
+    sheet.blit(fc, col * 24, 0);
+  }
+
+  // Row 1: Tumbling Faceted Sandstone Boulder (rotating 90 deg per frame!)
+  const facets = [
+    [[9, 8], [15, 13]],
+    [[14, 9], [9, 14]],
+    [[14, 14], [8, 10]],
+    [[9, 14], [14, 9]],
+  ];
+  for (let col = 0; col < 4; col += 1) {
+    const fc = new PixelCanvas(24, 24);
+    fc.oval(12, 19, 8.0, 2.2, C.ESPRESSO);
+
+    fc.oval(12, 12.2, 8.0, 7.2, C.MUD);
+    fc.oval(11.6, 11.4, 7.0, 6.2, C.WOOD);
+    fc.oval(10.8, 10.2, 5.2, 4.4, C.OCHRE);
+    fc.oval(9.8, 8.8, 3.0, 2.2, C.SAND);
+
+    // Rotating rock crater & fracture seam
+    const [pA, pB] = facets[col];
+    fc.rect(pA[0], pA[1], 3, 2, C.CREAM);
+    fc.rect(pB[0], pB[1], 3, 2, C.BARK);
+    fc.set(pB[0] + 1, pB[1] - 1, C.ESPRESSO);
+    fc.set(pA[0] + 2, pA[1] + 2, C.MUD);
+
+    fc.applyWarmSelOut(3, 20);
+    // Tiny kicked-up sand puff behind rolling boulder
+    fc.set(3 + (col % 2), 17, C.SAND);
+    fc.set(20 - (col % 2), 16, C.OCHRE);
+    sheet.blit(fc, col * 24, 24);
+  }
+
+  return sheet;
+}
+
+function buildSandWhirlwindSheet() {
+  // #36 sand_whirlwind: 32x32 (4x1 = 128x32), anchor (16, 28), hitbox (-10, -10, 20, 16)
+  // condensing: [0] fps 6 (spiral ground swirl); active: [1,2] fps 12 (wide diagonal wind bands + S-spin); fading: [3] fps 4
+  const sheet = new PixelCanvas(128, 32);
+
+  // Col 0 (`condensing`): Archimedean 2-arm spiral sand swirl on desert floor!
+  {
+    const fc = new PixelCanvas(32, 32);
+    for (let step = 0; step < 56; step += 1) {
+      const t = step / 55; // 0 at center, 1 at outer curl
+      for (const armOffset of [0, Math.PI]) {
+        const theta = t * Math.PI * 2.6 + armOffset;
+        const rx = 2.0 + t * 10.5;
+        const ry = 0.9 + t * 4.4;
+        const px = Math.round(16 + Math.cos(theta) * rx);
+        const py = Math.round(23.5 + Math.sin(theta) * ry);
+        const hex = t < 0.35 ? C.CREAM : t < 0.72 ? C.SAND : C.OCHRE;
+        fc.set(px, py, hex);
+        if (t > 0.82) fc.set(px, py - 1, C.CYAN);
+      }
+    }
+    for (const [mx, my, mc] of [[9, 17, C.CREAM], [23, 16, C.SAND], [14, 18, C.GOLD_HI], [20, 20, C.CYAN]]) {
+      fc.set(mx, my, mc);
+    }
+    sheet.blit(fc, 0, 0);
+  }
+
+  // Col 1 & Col 2 (`active`): Sweeping diagonal sandstone wind ribbons (ZERO cyan fishnet!),
+  // dark vortex eye (#6E472B -> #332429), and strong alternating S-bend silhouette!
+  for (let i = 0; i < 2; i += 1) {
+    const fc = new PixelCanvas(32, 32);
+    const sSign = i === 0 ? 1 : -1;
+    fc.oval(16 - sSign, 28, 7.2, 2.2, C.WOOD);
+
+    for (let y = 6; y <= 28; y += 1) {
+      const t = (28 - y) / 22; // 0 at foot, 1 at upper rim
+      const halfW = 3.0 + Math.pow(t, 0.85) * 7.8;
+      // Opposite S-curve between col 1 and col 2 so the cyclone visibly whips & spins at 12 fps!
+      const cx = 16 + sSign * Math.sin(t * Math.PI * 1.45) * 2.8;
+      const x0 = Math.round(cx - halfW);
+      const x1 = Math.round(cx + halfW);
+
+      for (let x = x0; x <= x1; x += 1) {
+        // 3-to-4px wide diagonal sandstone wind bands (smooth ribbons, zero 1px checkerboard!)
+        const ribbon = Math.floor((x * 0.45 + y * 0.75 + i * 6) / 3.2) % 4;
+        let hex;
+        if (x <= x0 + 1) hex = C.CREAM;
+        else if (x >= x1 - 1) hex = C.MUD;
+        else if (x >= x1 - 2) hex = C.WOOD;
+        else if (ribbon === 0) hex = C.CREAM;
+        else if (ribbon === 1) hex = C.SAND;
+        else if (ribbon === 2) hex = C.OCHRE;
+        else hex = C.WOOD;
+        fc.set(x, y, hex);
+      }
+      // Warm sandstone sel-out contour
+      fc.set(x0 - 1, y, C.OCHRE);
+      fc.set(x1 + 1, y, C.BARK);
+    }
+
+    // 3/4 Top-down rounded cyclone crown & darkened vortex eye (#6E472B -> #332429)!
+    const topCx = 16 - sSign * 2;
+    fc.oval(topCx, 5.5, 9.2, 3.2, C.OCHRE);
+    fc.oval(topCx - 0.5, 5.2, 7.8, 2.5, C.SAND);
+    fc.hline(topCx - 6, topCx + 4, 3, C.CREAM);
+    fc.oval(topCx, 5.2, 5.0, 1.6, C.MUD);
+    fc.oval(topCx, 5.3, 3.0, 1.0, C.ESPRESSO);
+
+    // 3 crisp outer #A8E0E8 wind-shear streaks + orbiting dust motes!
+    if (i === 0) {
+      fc.hline(3, 6, 10, C.CYAN);
+      fc.hline(24, 27, 16, C.CYAN);
+      fc.hline(6, 9, 23, C.CYAN);
+      fc.rect(26, 8, 2, 2, C.SAND);
+      fc.set(4, 18, C.CREAM);
+    } else {
+      fc.hline(24, 28, 9, C.CYAN);
+      fc.hline(4, 7, 15, C.CYAN);
+      fc.hline(22, 25, 22, C.CYAN);
+      fc.rect(4, 8, 2, 2, C.SAND);
+      fc.set(27, 19, C.CREAM);
+    }
+
+    sheet.blit(fc, (1 + i) * 32, 0);
+  }
+
+  // Col 3 (`fading`): Dispersing broken spiral ribbons settling harmlessly
+  {
+    const fc = new PixelCanvas(32, 32);
+    for (let y = 9; y <= 27; y += 4) {
+      const shift = ((y * 3) % 5) - 2;
+      const hw = Math.max(3, Math.round(((28 - y) / 20) * 8));
+      fc.hline(16 - hw + shift, 16 - hw + 4 + shift, y, C.SAND);
+      fc.hline(16 + hw - 4 + shift, 16 + hw + shift, y + 1, y === 13 ? C.CYAN : C.OCHRE);
+    }
+    for (const [mx, my] of [[7, 12], [24, 10], [11, 21], [21, 23], [15, 27]]) {
+      fc.set(mx, my, C.CREAM);
+    }
+    sheet.blit(fc, 96, 0);
+  }
+
+  return sheet;
+}
+
+function buildGuiltEchoSheet() {
+  // #37 guilt_echo: 24x32 (3x2 = 72x64), anchor (12, 28), hitbox (-8, -9, 16, 12)
+  // True 3/4 chibi dark-violet mirror silhouette of `prodigal_rich` + organic mote-scatter dissolve!
+  const sheet = new PixelCanvas(72, 64);
+
+  const drawProdigalMirrorSilhouette = (fc, hy, ty, leanX = 0, phase = 0) => {
+    // Ground shadow mist
+    fc.oval(12, 28, 6.2, 1.8, C.VIOLET);
+    fc.oval(12, 28, 3.8, 1.0, C.ABYSS);
+
+    // 1) Distinct 3/4 Chibi Prodigal Head (width 10px: x=7..16, y=hy..hy+8) + Curly Spikes + Headband!
+    for (let dy = 0; dy <= 8; dy += 1) {
+      const hw = dy === 0 || dy === 8 ? 3 : dy === 1 || dy === 7 ? 4 : 5;
+      const x0 = 12 - hw + leanX;
+      const x1 = 11 + hw + leanX;
+      for (let x = x0; x <= x1; x += 1) {
+        const isRim = x === x0 && dy <= 5;
+        const isEdge = x === x0 || x === x1 || dy === 0;
+        fc.set(x, hy + dy, isRim ? C.COBBLE : isEdge ? C.VIOLET : C.ABYSS);
+      }
+    }
+    // Prodigal's signature curly hair spikes & spectral crimson-gold headband (y=hy+2)
+    fc.set(8 + leanX, hy - 1, C.COBBLE);
+    fc.set(12 + leanX, hy - 1, C.VIOLET);
+    fc.set(15 + leanX, hy, C.VIOLET);
+    fc.hline(7 + leanX, 16 + leanX, hy + 2, C.WINE);
+    fc.hline(8 + leanX, 11 + leanX, hy + 2, C.GOLD_SH);
+    // Glowing mirror eyes (no pink chest bar!)
+    fc.set(9 + leanX, hy + 5, C.CREAM);
+    fc.set(10 + leanX, hy + 5, C.ROSE);
+    fc.set(14 + leanX, hy + 5, C.CREAM);
+    fc.set(13 + leanX, hy + 5, C.ROSE);
+
+    // 2) Distinct 6px Neck Pinch at y = hy + 9 so head & capelet NEVER fuse into a rectangle!
+    fc.hline(9 + leanX, 14 + leanX, hy + 9, C.INK);
+
+    // 3) Flared Prodigal Capelet Shoulders (width 14px -> waist 8px -> tattered phantom hem wisps!)
+    for (let dy = 0; dy <= 11; dy += 1) {
+      let hw;
+      if (dy === 0) hw = 5;
+      else if (dy <= 3) hw = 7; // Flared Prodigal capelet!
+      else if (dy <= 6) hw = 4; // Tapered waist!
+      else if (dy <= 9) hw = 5; // Flared robe skirt!
+      else hw = 4;
+
+      const sway = dy >= 8 ? ((dy + phase) % 2 === 0 ? -1 : 1) : 0;
+      const x0 = 12 - hw + leanX + sway;
+      const x1 = 11 + hw + leanX + sway;
+
+      for (let x = x0; x <= x1; x += 1) {
+        // Tattered notches along bottom 2 rows
+        if (dy >= 10 && ((x + dy) % 3 === 0)) continue;
+        const isLeftRim = x === x0 || (x === x0 + 1 && dy <= 3);
+        const isRightRim = x === x1;
+        const isCapeFold = dy <= 3 && x <= x0 + 3;
+        const colHex =
+          isLeftRim ? (dy <= 3 ? C.WINE : C.COBBLE) :
+          isRightRim ? C.VIOLET :
+          isCapeFold ? C.MULBERRY :
+          (x === 10 + leanX && dy >= 4 && dy <= 8) ? C.VIOLET : C.ABYSS;
+        fc.set(x, ty + dy, colHex);
+      }
+    }
+  };
+
+  // Organic scatter-mote dissolve builder (same artisanal pixel-hash quality as `mirage_*`!)
+  const buildOrganicEchoDissolve = (srcFrame) => {
+    const diss = new PixelCanvas(24, 32);
+    for (let y = 0; y < 32; y += 1) {
+      for (let x = 0; x < 24; x += 1) {
+        const c = srcFrame.get(x, y);
+        if (c === null) continue;
+        const hash = (x * 31 + y * 19) % 9;
+        if (hash >= 4) continue;
+        const dx = hash === 0 ? -2 : hash === 1 ? 2 : hash === 2 ? -1 : 1;
+        const dy = -1 - (hash % 3);
+        const isGoldOrRed = c === C.GOLD || c === C.GOLD_HI || c === C.CRIMSON || c === C.CREAM;
+        const moteCol = isGoldOrRed ? C.GOLD_HI : hash === 0 ? C.COBBLE : hash === 1 ? C.WINE : C.VIOLET;
+        diss.set(x + dx, y + dy, moteCol);
+      }
+    }
+    // Add 4 rising ash/gold spark motes near crown
+    for (const [sx, sy, sc] of [[7, 3, C.VIOLET], [15, 2, C.GOLD_HI], [11, 5, C.ROSE], [18, 9, C.COBBLE]]) {
+      diss.set(sx, sy, sc);
+    }
+    return diss;
+  };
+
+  // --- Row 0: Sin #1 — Demanding the Inheritance Pouch (`demand_idle` [0,1], `demand_dissolve` [2]) ---
+  let demandFrame0 = null;
+  for (let col = 0; col < 2; col += 1) {
+    const fc = new PixelCanvas(24, 32);
+    const bob = col === 1 ? -1 : 0;
+    const hy = 4 + bob;
+    const ty = 14 + bob;
+    drawProdigalMirrorSilhouette(fc, hy, ty, 1, col);
+
+    // Outstretched demanding arm + knotted golden inheritance pouch (`x=0..6, y=ty+1..ty+9`)
+    fc.rect(4, ty + 1, 3, 2, C.WINE);
+    fc.rect(2, ty + 1, 2, 2, C.ROSE);
+    fc.oval(3.5, ty + 6.2, 3.4, 3.0, C.INK);
+    fc.hline(2, 4, ty + 3, C.GOLD_HI);
+    fc.hline(2, 5, ty + 4, C.CRIMSON);
+    fc.oval(3.5, ty + 6.2, 2.4, 2.0, C.GOLD);
+    fc.set(3, ty + 5, C.CREAM);
+    fc.set(4, ty + 7, C.GOLD_SH);
+
+    if (col === 0) demandFrame0 = fc;
+    sheet.blit(fc, col * 24, 0);
+  }
+  sheet.blit(buildOrganicEchoDissolve(demandFrame0), 48, 0);
+
+  // --- Row 1: Sin #2 — Squandering Banquet Goblet & Coins (`squander_idle` [0,1], `squander_dissolve` [2]) ---
+  let squanderFrame0 = null;
+  for (let col = 0; col < 2; col += 1) {
+    const fc = new PixelCanvas(24, 32);
+    const bob = col === 1 ? -1 : 0;
+    const hy = 4 + bob;
+    const ty = 14 + bob;
+    drawProdigalMirrorSilhouette(fc, hy, ty, -1, col);
+
+    // Raised arm tipping an overflowing golden wine goblet (`x=17..22, y=ty-6..ty-1`)
+    fc.rect(17, ty - 2, 2, 3, C.WINE);
+    fc.rect(18, ty - 7, 5, 6, C.INK);
+    fc.hline(19, 22, ty - 6, C.GOLD_HI);
+    fc.set(20, ty - 6, C.CRIMSON);
+    fc.hline(19, 22, ty - 5, C.GOLD);
+    fc.set(20, ty - 4, C.GOLD_SH);
+    fc.hline(19, 21, ty - 3, C.GOLD);
+    fc.set(22, ty - 3 + col * 2, C.CRIMSON);
+    fc.set(21, ty + col, C.ROSE);
+
+    // Other arm scattering bright golden coins onto the ground (`x=1..5`)
+    fc.rect(3, ty + 2, 3, 2, C.VIOLET);
+    for (const [cx, cy] of [[1, ty + 5 + col * 2], [4, ty + 9 + col], [1, ty + 11 - col]]) {
+      fc.rect(cx, cy, 3, 3, C.INK);
+      fc.rect(cx + 1, cy + 1, 2, 2, C.GOLD);
+      fc.set(cx + 1, cy + 1, C.GOLD_HI);
+    }
+
+    if (col === 0) squanderFrame0 = fc;
+    sheet.blit(fc, col * 24, 32);
+  }
+  sheet.blit(buildOrganicEchoDissolve(squanderFrame0), 48, 32);
+
+  return sheet;
+}
+
+function buildMemoryLanternSheet() {
+  // #38 memory_lantern: 24x32 (3x1 = 72x32), anchor (12, 28), hitbox (-10, -10, 20, 14)
+  // unlit: [0] fps 1; lit: [1,2] fps 6 — Warm Judean stone lantern shrine imbued with Father's love!
+  const sheet = new PixelCanvas(72, 32);
+
+  for (let col = 0; col < 3; col += 1) {
+    const isLit = col > 0;
+    const fc = new PixelCanvas(24, 32);
+
+    if (isLit) {
+      // Soft golden ground sanctuary pool
+      fc.oval(12, 27.5, 9.5, 2.8, C.OCHRE);
+      fc.oval(12, 27.5, 6.5, 1.8, C.GOLD);
+    } else {
+      drawGroundShadow(fc, 12, 28, 6.5);
+    }
+
+    // Stepped Judean limestone base & carved column (y=18..27)
+    fc.rect(5, 24, 14, 4, C.COBBLE);
+    fc.rect(6, 23, 12, 3, isLit ? C.SKIN_HI : C.STONE_HI);
+    fc.hline(6, 17, 23, C.CREAM);
+    fc.rect(9, 18, 6, 5, C.RAG);
+    fc.vline(9, 18, 22, isLit ? C.SKIN_HI : C.STONE_HI);
+
+    // Arched stone lantern chamber (x=6..17, y=9..18)
+    fc.rect(6, 9, 12, 9, isLit ? C.GOLD_SH : C.COBBLE);
+    fc.rect(7, 10, 10, 7, isLit ? C.GOLD : C.NIGHT);
+
+    if (!isLit) {
+      // Unlit chamber with tiny beckoning amber wick
+      fc.rect(8, 11, 8, 5, C.ABYSS);
+      fc.set(11, 14, C.GOLD_SH);
+      fc.set(12, 13, C.OCHRE);
+    } else {
+      // Radiant warm golden flame of the Father's love!
+      fc.rect(8, 10, 8, 6, C.GOLD_HI);
+      fc.oval(12, 13, 2.8, 2.6, C.CREAM);
+      fc.set(11 + (col % 2), 11, C.ROSE);
+    }
+    // Stone mullion bars on left & right of chamber
+    fc.vline(7, 10, 16, isLit ? C.SKIN_HI : C.STONE_HI);
+    fc.vline(16, 10, 16, C.RAG);
+
+    // Peaked Judean cap roof & olive-leaf finial (y=4..9)
+    fc.hline(5, 18, 9, isLit ? C.CREAM : C.STONE_HI);
+    fc.hline(6, 17, 8, isLit ? C.SKIN_HI : C.STONE_HI);
+    fc.hline(8, 15, 7, C.RAG);
+    fc.hline(10, 13, 6, isLit ? C.GOLD : C.COBBLE);
+    fc.rect(11, 4, 2, 2, isLit ? C.SPROUT : C.OLIVE);
+
+    fc.applyWarmSelOut(3, 28);
+
+    if (isLit) {
+      // Floating golden & olive grace sparks around lit shrine!
+      const sparks = col === 1
+        ? [[3, 9, C.GOLD_HI], [20, 12, C.CREAM], [4, 16, C.SPROUT], [19, 6, C.GOLD]]
+        : [[4, 11, C.CREAM], [20, 8, C.GOLD_HI], [3, 14, C.GOLD], [19, 15, C.SPROUT]];
+      for (const [sx, sy, sc] of sparks) fc.set(sx, sy, sc);
+    }
+
+    sheet.blit(fc, col * 24, 0);
+  }
+
+  return sheet;
+}
+
+// ============================================================================
 // 6. Bespoke Handcrafted `way_back_home_logo.png` (240x84) & 8 UI Icons!
 //    STRICTLY NO scaled-up 3x5/5x7 debug font — true high-res Roman-calligraphic serifs!
 // ============================================================================
@@ -2667,7 +3484,130 @@ function buildUiAssets() {
   }
   panel.save(path.join(OUT_UI, 'panel_9slice.png'));
 
-  return { logo, waypoint, alert, coin, carob, wind, ring, dpad, panel };
+  // 10) icon_trophy.png (16x16) — Hall of Fame Championship Golden Trophy!
+  const trophy = new PixelCanvas(16, 16);
+  trophy.stamp(0, 0, [
+    '...IIIIIIIIII...',
+    '.IIHHHHHHHHGGII.',
+    'IGHGGGGGGGGGGSHI',
+    'IGIGWHGGGGGGSIGI',
+    'IGIGWHGGGGGGSIGI',
+    '.IIIGHGGGGGGSII.',
+    '..IIEGGGGGGSSII.',
+    '...IIEEGGGSSII..',
+    '.....IIEGSII....',
+    '......IEGSI.....',
+    '.....IIEGSII....',
+    '....IHHHHHHHII..',
+    '...IGGGGGGRGGSI.',
+    '..IEEEEEEEEEESSI',
+    '..IIIIIIIIIIIIII',
+    '................',
+  ], {
+    I: C.INK, H: C.GOLD_HI, W: C.CREAM, G: C.GOLD, S: C.GOLD_SH, E: C.BRONZE, R: C.CRIMSON,
+  });
+  trophy.save(path.join(OUT_UI, 'icon_trophy.png'));
+
+  // 11) icon_stopwatch.png (16x16) — Brass Bezel (#D48E24/#8F5319), Cardinal Ticks & Crisp 1px Hands (12h + 4h)!
+  const stopwatch = new PixelCanvas(16, 16);
+  stopwatch.stamp(0, 0, [
+    '.....IIIIII.....',
+    '.....IGGGSI.....',
+    '......ISSI..II..',
+    '...IIIGGGGSIIGI.',
+    '..IGGSSSSSSSEEII',
+    '.IGSSWWWTWWWWEEI',
+    'IGSWWWWWWMWWWWEI',
+    'IGSWWWWWWMWWWWEI',
+    'IGSWWWWWWMWWWWEI',
+    'IGSTWWWWWMWWWTEI',
+    'ISSWWWWWWWRWWEEI',
+    '.ISSWWWWWWWRWEEI',
+    '.IISSWWWTWWWEEII',
+    '..IIEEEEEEEEII..',
+    '....IIIIIIIIII..',
+    '................',
+  ], {
+    I: C.INK, G: C.GOLD, S: C.GOLD_SH, E: C.BRONZE, W: C.CREAM, T: C.RAG, M: C.INK, R: C.CRIMSON,
+  });
+  stopwatch.save(path.join(OUT_UI, 'icon_stopwatch.png'));
+
+  // 12) icon_shield.png (16x16) — Least Hazard Hits Top 10 Olive-and-Gold Heraldic Shield!
+  const shield = new PixelCanvas(16, 16);
+  shield.stamp(0, 0, [
+    '..IIIIIIIIIIII..',
+    '.IHHHHHHGGGGGGI.',
+    'IHGLLLLHHLLLLGSI',
+    'IHGLLLLHHLLLLGSI',
+    'IHGLLHHHHHHLLGSI',
+    'IHGLLHHHHHHLLGSI',
+    'IHGLLLLHHLLLLGSI',
+    'IGGLLLLHHCCCCSSI',
+    '.IGLLLLHHCCCCSI.',
+    '.IGLLLLHHCCCCSI.',
+    '..IGLLLHHCCCSI..',
+    '...IGLLHHCCSI...',
+    '....IGLHHCSI....',
+    '.....IGHGSI.....',
+    '......IIII......',
+    '................',
+  ], {
+    I: C.INK, H: C.GOLD_HI, G: C.GOLD, S: C.GOLD_SH, L: C.OLIVE, C: C.CYPRESS,
+  });
+  shield.save(path.join(OUT_UI, 'icon_shield.png'));
+
+  // 13) icon_lantern.png (16x16) — Tapered Judean Lantern Frame, Dark Bronze Mullions & Teardrop Flame!
+  const lantern = new PixelCanvas(16, 16);
+  lantern.stamp(0, 0, [
+    '......IIII......',
+    '.....IGGGGII....',
+    '.....IG..GI.....',
+    '....IIGGGGII....',
+    '...IHHGGGGSSI...',
+    '..IIEEEEEEEEII..',
+    '...IMHHRRHHBI...',
+    '...IMGHWWHGBI...',
+    '...IMGHWWHGBI...',
+    '...IMGGWWGGBI...',
+    '....IMBHHBMI....',
+    '...IIEEEEEEII...',
+    '..IIGGGGGGGSSI..',
+    '..IIIIIIIIIIII..',
+    '................',
+    '................',
+  ], {
+    I: C.INK, H: C.GOLD_HI, G: C.GOLD, S: C.GOLD_SH, E: C.BRONZE, B: C.ESPRESSO, M: C.MUD, W: C.CREAM, R: C.CRIMSON,
+  });
+  lantern.save(path.join(OUT_UI, 'icon_lantern.png'));
+
+  // 14) icon_gamepad.png (16x16) — 100% Symmetric Grips, Clean 3x3 D-Pad Left & Distinct Red/Gold Buttons Right!
+  const gamepad = new PixelCanvas(16, 16);
+  gamepad.stamp(0, 0, [
+    '................',
+    '................',
+    '..IIIIIIIIIIII..',
+    '.IHHHHHHHHHHSSI.',
+    'IHHSSSSSSSSSSSSI',
+    'IHSSISSSSSSRRSSI',
+    'IHSIIISSSSSRRSSI',
+    'IHSSISSSSGGSSCCI',
+    'ISSSSSSSSGGSSCCI',
+    'ISSSCIIIIICSSCCI',
+    'ISSCCI....ICCCCI',
+    'ISCCII....IICCCI',
+    '.IIII......IIII.',
+    '................',
+    '................',
+    '................',
+  ], {
+    I: C.INK, H: C.CREAM, S: C.STONE_HI, C: C.RAG, R: C.CRIMSON, G: C.GOLD,
+  });
+  gamepad.save(path.join(OUT_UI, 'icon_gamepad.png'));
+
+  return {
+    logo, waypoint, alert, coin, carob, wind, ring, dpad, panel,
+    trophy, stopwatch, shield, lantern, gamepad,
+  };
 }
 
 // ============================================================================
@@ -2788,12 +3728,12 @@ function buildLogoShowcasePng(logoCanvas, outFilePath) {
 }
 
 function buildContactSheet(spriteCanvases, uiCanvases) {
-  const W = 2280;
-  const H = 2940;
+  const W = 2420;
+  const H = 3720;
   const png = new PNG({ width: W, height: H });
   fillPngRect(png, 0, 0, W, H, [26, 22, 28]);
 
-  drawPngText(png, 28, 20, 'WAY BACK HOME - PHASE V2-1 COMPLETE 28-SPRITE AND LOGO CONTACT SHEET', [255, 240, 153], 3);
+  drawPngText(png, 28, 20, 'WAY BACK HOME - PHASE V3-1 COMPLETE 38-SPRITE AND 14-UI CONTACT SHEET', [255, 240, 153], 3);
 
   // Row A: Bespoke 240x84 Logo (at 3x = 720x252 on starry night AND checker) + 32-Color Palette Swatches
   drawPngText(png, 28, 56, 'WAY_BACK_HOME_LOGO 240X84 - 3X ON STARRY ENDING SKY', [245, 222, 192], 2);
@@ -2812,28 +3752,30 @@ function buildContactSheet(spriteCanvases, uiCanvases) {
     }
   }
 
-  // Row B: All 12 4-Direction Character/NPC/Hazard Sheets at 4x (6 cols x 2 rows; father has 5 rows = 640px tall at 4x!)
+  // Row B: All 13 4-Direction Character/NPC/Hazard Sheets at 4x (7 cols x 2 rows; includes NEW bouncer_guard!)
   const charKeys = [
-    'prodigal_rich', 'prodigal_ragged', 'prodigal_restored', 'father', 'elder_brother', 'temptress',
-    'false_friend', 'party_dancer', 'pig', 'creditor', 'pursuer_creditor', 'accuser_shadow',
+    'prodigal_rich', 'prodigal_ragged', 'prodigal_restored', 'father', 'elder_brother', 'temptress', 'false_friend',
+    'party_dancer', 'bouncer_guard', 'pig', 'creditor', 'pursuer_creditor', 'accuser_shadow',
   ];
 
   for (let i = 0; i < charKeys.length; i += 1) {
     const key = charKeys[i];
-    const gridCol = i % 6;
-    const gridRow = Math.floor(i / 6);
-    const bx = 28 + gridCol * 372;
+    const gridCol = i % 7;
+    const gridRow = Math.floor(i / 7);
+    const bx = 28 + gridCol * 338;
     const by = 366 + gridRow * 700;
 
     drawPngText(png, bx, by, key, [255, 240, 153], 2);
-    const sub = key === 'father' ? 'D-L-R-U + ROW4 WAVE 4X' : 'IDLE WALK1 WALK2 D-L-R-U 4X';
+    const sub =
+      key === 'father' ? 'D-L-R-U + ROW4 WAVE 4X' :
+      key === 'bouncer_guard' ? 'NEW V3 LANTERN GUARD 4X' : 'IDLE WALK1 WALK2 D-L-R-U 4X';
     drawPngText(png, bx, by + 16, sub, [207, 199, 190], 1);
     blitMagnifiedWithChecker(png, spriteCanvases[key], bx, by + 30, 4);
   }
 
-  // Row C: 16 Pickups, Hazards, Puzzle Props & 4 Nostalgia Mirages at 4x!
+  // Row C: V2 Hazards, Pickups & Base Puzzle Props at 4x!
   const propY1 = 1784;
-  drawPngText(png, 28, propY1, 'STAGE HAZARDS, PICKUPS AND PUZZLE MECHANISMS - 4X', [255, 240, 153], 2);
+  drawPngText(png, 28, propY1, 'V2 STAGE HAZARDS, PICKUPS AND PUZZLE MECHANISMS - 4X', [255, 240, 153], 2);
   const row1Props = [
     { key: 'wine_table', x: 28, sub: 'IDLE 0-1' },
     { key: 'feast_cart', x: 316, sub: 'IDLE - ROLL' },
@@ -2863,21 +3805,50 @@ function buildContactSheet(spriteCanvases, uiCanvases) {
     blitMagnifiedWithChecker(png, spriteCanvases[p.key], p.x, propY2 + 30, 4);
   }
 
-  // Row D: All 4 Desert/Nostalgia Mirages (mirage_house, mirage_room, mirage_food, mirage_smile) at 3x (432x144 each)!
-  const mirY = 2260;
+  // Row D: NEW V3.1 12-Gimmick Suite Multi-Row & Multi-Frame Sheets at 4x!
+  const v3Y1 = 2260;
+  drawPngText(png, 28, v3Y1, 'NEW V3-1 12-GIMMICK SUITE SPRITES - DUAL THEMES AND STATES - 4X', [255, 240, 153], 2);
+  const v3Row1 = [
+    { key: 'timed_switch', x: 28, sub: 'UNPRESSED - TICKING HOURGLASS' },
+    { key: 'timed_gate', x: 280, sub: 'CLOSED - OPEN BRONZE CREST' },
+    { key: 'slippery_puddle', x: 590, sub: 'R0 WINE / R1 MUD 2X2' },
+    { key: 'current_tile', x: 820, sub: 'D-L-R-U STREAM 3X4' },
+    { key: 'hay_shelter', x: 1080, sub: 'R0 CURTAIN / R1 HAY 2X2' },
+    { key: 'rolling_barrel', x: 1400, sub: 'R0 WINE CASK / R1 BOULDER 4X2' },
+    { key: 'memory_lantern', x: 1840, sub: 'UNLIT - LIT 1 - LIT 2' },
+  ];
+  for (const p of v3Row1) {
+    drawPngText(png, p.x, v3Y1 + 24, p.key, [245, 222, 192], 2);
+    drawPngText(png, p.x, v3Y1 + 40, p.sub, [168, 224, 232], 1);
+    blitMagnifiedWithChecker(png, spriteCanvases[p.key], p.x, v3Y1 + 54, 4);
+  }
+
+  const v3Y2 = 2600;
+  const v3Row2 = [
+    { key: 'sand_whirlwind', x: 28, sub: 'COL0 CONDENSE RING - COL1-2 ACTIVE VORTEX - COL3 FADE' },
+    { key: 'guilt_echo', x: 640, sub: 'ROW0 DEMAND POUCH / ROW1 SQUANDER GOBLET-COINS 3X2' },
+  ];
+  for (const p of v3Row2) {
+    drawPngText(png, p.x, v3Y2, p.key, [245, 222, 192], 2);
+    drawPngText(png, p.x, v3Y2 + 16, p.sub, [168, 224, 232], 1);
+    blitMagnifiedWithChecker(png, spriteCanvases[p.key], p.x, v3Y2 + 30, 4);
+  }
+
+  // Row E: All 4 Desert/Nostalgia Mirages at 3x (432x144 each)!
+  const mirY = 2920;
   drawPngText(png, 28, mirY, '4 NOSTALGIA AND OASIS MIRAGES - INTACT / HEAT HAZE / DISSOLVE - 3X', [255, 240, 153], 2);
   const mirageKeys = ['mirage_house', 'mirage_room', 'mirage_food', 'mirage_smile'];
   for (let i = 0; i < mirageKeys.length; i += 1) {
-    const mx = 28 + i * 556;
+    const mx = 28 + i * 576;
     drawPngText(png, mx, mirY + 24, mirageKeys[i], [245, 222, 192], 2);
     drawPngText(png, mx, mirY + 40, 'COL0 INTACT   COL1 SHIMMER   COL2 SAND DISSOLVE', [168, 224, 232], 1);
     blitMagnifiedWithChecker(png, spriteCanvases[mirageKeys[i]], mx, mirY + 54, 3);
   }
 
-  // Row E: All 8 UI Pixel Icons & Sheets at 4x!
-  const uiY = 2520;
-  drawPngText(png, 28, uiY, '8 UI PIXEL ICONS AND FRAMES - 4X', [255, 240, 153], 2);
-  const uiItems = [
+  // Row F: All 13 Pure Pixel UI Icons & Frames (+ Logo above = 14 UI Assets Total!) at 4x!
+  const uiY = 3180;
+  drawPngText(png, 28, uiY, '14 PURE PIXEL UI ASSETS - ZERO OS EMOJIS OR TOFU GLYPHS - 4X', [255, 240, 153], 2);
+  const uiRow1 = [
     { label: 'ICON_WAYPOINT_ARROW', canvas: uiCanvases.waypoint, x: 28 },
     { label: 'ICON_ALERT_BANG', canvas: uiCanvases.alert, x: 290 },
     { label: 'ICON_COIN', canvas: uiCanvases.coin, x: 520 },
@@ -2887,9 +3858,22 @@ function buildContactSheet(spriteCanvases, uiCanvases) {
     { label: 'DPAD_ARROWS U-D-L-R', canvas: uiCanvases.dpad, x: 1350 },
     { label: 'PANEL_9SLICE', canvas: uiCanvases.panel, x: 1710 },
   ];
-  for (const item of uiItems) {
+  for (const item of uiRow1) {
     drawPngText(png, item.x, uiY + 24, item.label, [245, 222, 192], 2);
     blitMagnifiedWithChecker(png, item.canvas, item.x, uiY + 44, 4);
+  }
+
+  const uiY2 = 3370;
+  const uiRow2 = [
+    { label: 'NEW ICON_TROPHY', canvas: uiCanvases.trophy, x: 28 },
+    { label: 'NEW ICON_STOPWATCH', canvas: uiCanvases.stopwatch, x: 290 },
+    { label: 'NEW ICON_SHIELD', canvas: uiCanvases.shield, x: 570 },
+    { label: 'NEW ICON_LANTERN', canvas: uiCanvases.lantern, x: 830 },
+    { label: 'NEW ICON_GAMEPAD', canvas: uiCanvases.gamepad, x: 1100 },
+  ];
+  for (const item of uiRow2) {
+    drawPngText(png, item.x, uiY2, item.label, [255, 240, 153], 2);
+    blitMagnifiedWithChecker(png, item.canvas, item.x, uiY2 + 20, 4);
   }
 
   fs.mkdirSync(OUT_PREVIEW, { recursive: true });
@@ -2941,7 +3925,7 @@ function mirageManifestEntry(key) {
 
 function writeSpritesManifest() {
   const manifest = {
-    version: 2,
+    version: 3,
     palette: [...PALETTE_LIST],
     sprites: {
       // 1..8 Characters & NPCs
@@ -2953,7 +3937,7 @@ function writeSpritesManifest() {
         'character',
         10,
         { offsetX: -6, offsetY: -8, width: 12, height: 10 },
-        { wave: { row: 4, frames: [0, 1, 2, 1], idleFrame: 0, fps: 6 } },
+        { wave: { row: 4, frames: [0, 1, 2, 1], idleFrame: 1, fps: 6 } },
         5
       ),
       elder_brother:     charManifestEntry('elder_brother', 'character', 6),
@@ -3140,6 +4124,142 @@ function writeSpritesManifest() {
           armed:     { row: 0, frames: [0], idleFrame: 0, fps: 1 },
           telegraph: { row: 0, frames: [0, 1], idleFrame: 1, fps: 14 },
           triggered: { row: 0, frames: [2], idleFrame: 2, fps: 1 },
+        },
+      },
+
+      // 29..38 V3.1 12-Gimmick Suite Sprites (ART_BIBLE.md v3.1 §3.1 & MASTER_PLAN.md v3.1 §2.3 byte-exact)
+      timed_switch: {
+        file: '/assets/sprites/timed_switch.png',
+        category: 'prop',
+        frameWidth: 24,
+        frameHeight: 24,
+        columns: 2,
+        rows: 1,
+        anchor: { x: 12, y: 16 },
+        hitbox: { offsetX: -8, offsetY: -8, width: 16, height: 12 },
+        animations: {
+          unpressed: { row: 0, frames: [0], idleFrame: 0, fps: 1 },
+          ticking:   { row: 0, frames: [0, 1], idleFrame: 1, fps: 8 },
+        },
+      },
+      timed_gate: {
+        file: '/assets/sprites/timed_gate.png',
+        category: 'prop',
+        frameWidth: 32,
+        frameHeight: 32,
+        columns: 2,
+        rows: 1,
+        anchor: { x: 16, y: 28 },
+        hitbox: { offsetX: -16, offsetY: -14, width: 32, height: 16 },
+        animations: {
+          closed: { row: 0, frames: [0], idleFrame: 0, fps: 1 },
+          open:   { row: 0, frames: [1], idleFrame: 1, fps: 1 },
+        },
+      },
+      slippery_puddle: {
+        file: '/assets/sprites/slippery_puddle.png',
+        category: 'prop',
+        frameWidth: 16,
+        frameHeight: 16,
+        columns: 2,
+        rows: 2,
+        anchor: { x: 8, y: 8 },
+        hitbox: { offsetX: -8, offsetY: -8, width: 16, height: 16 },
+        animations: {
+          wine: { row: 0, frames: [0, 1], idleFrame: 0, fps: 3 },
+          mud:  { row: 1, frames: [0, 1], idleFrame: 0, fps: 2 },
+        },
+      },
+      current_tile: {
+        file: '/assets/sprites/current_tile.png',
+        category: 'prop',
+        frameWidth: 16,
+        frameHeight: 16,
+        columns: 3,
+        rows: 4,
+        anchor: { x: 8, y: 8 },
+        hitbox: { offsetX: -8, offsetY: -8, width: 16, height: 16 },
+        animations: {
+          down:  { row: 0, frames: [0, 1, 2], idleFrame: 0, fps: 8 },
+          left:  { row: 1, frames: [0, 1, 2], idleFrame: 0, fps: 8 },
+          right: { row: 2, frames: [0, 1, 2], idleFrame: 0, fps: 8 },
+          up:    { row: 3, frames: [0, 1, 2], idleFrame: 0, fps: 8 },
+        },
+      },
+      bouncer_guard: charManifestEntry('bouncer_guard', 'hazard', 8),
+      hay_shelter: {
+        file: '/assets/sprites/hay_shelter.png',
+        category: 'prop',
+        frameWidth: 32,
+        frameHeight: 32,
+        columns: 2,
+        rows: 2,
+        anchor: { x: 16, y: 26 },
+        hitbox: { offsetX: -14, offsetY: -12, width: 28, height: 16 },
+        animations: {
+          curtain_idle:     { row: 0, frames: [0], idleFrame: 0, fps: 1 },
+          curtain_occupied: { row: 0, frames: [1], idleFrame: 1, fps: 1 },
+          hay_idle:         { row: 1, frames: [0], idleFrame: 0, fps: 1 },
+          hay_occupied:     { row: 1, frames: [1], idleFrame: 1, fps: 1 },
+        },
+      },
+      rolling_barrel: {
+        file: '/assets/sprites/rolling_barrel.png',
+        category: 'hazard',
+        frameWidth: 24,
+        frameHeight: 24,
+        columns: 4,
+        rows: 2,
+        anchor: { x: 12, y: 18 },
+        hitbox: { offsetX: -9, offsetY: -9, width: 18, height: 14 },
+        animations: {
+          roll_cask:    { row: 0, frames: [0, 1, 2, 3], idleFrame: 0, fps: 12 },
+          roll_boulder: { row: 1, frames: [0, 1, 2, 3], idleFrame: 0, fps: 12 },
+        },
+      },
+      sand_whirlwind: {
+        file: '/assets/sprites/sand_whirlwind.png',
+        category: 'hazard',
+        frameWidth: 32,
+        frameHeight: 32,
+        columns: 4,
+        rows: 1,
+        anchor: { x: 16, y: 28 },
+        hitbox: { offsetX: -10, offsetY: -10, width: 20, height: 16 },
+        animations: {
+          condensing: { row: 0, frames: [0], idleFrame: 0, fps: 6 },
+          active:     { row: 0, frames: [1, 2], idleFrame: 1, fps: 12 },
+          fading:     { row: 0, frames: [3], idleFrame: 3, fps: 4 },
+        },
+      },
+      guilt_echo: {
+        file: '/assets/sprites/guilt_echo.png',
+        category: 'hazard',
+        frameWidth: 24,
+        frameHeight: 32,
+        columns: 3,
+        rows: 2,
+        anchor: { x: 12, y: 28 },
+        hitbox: { offsetX: -8, offsetY: -9, width: 16, height: 12 },
+        animations: {
+          demand_idle:       { row: 0, frames: [0, 1], idleFrame: 0, fps: 5 },
+          demand_dissolve:   { row: 0, frames: [2], idleFrame: 2, fps: 4 },
+          squander_idle:     { row: 1, frames: [0, 1], idleFrame: 0, fps: 5 },
+          squander_dissolve: { row: 1, frames: [2], idleFrame: 2, fps: 4 },
+        },
+      },
+      memory_lantern: {
+        file: '/assets/sprites/memory_lantern.png',
+        category: 'prop',
+        frameWidth: 24,
+        frameHeight: 32,
+        columns: 3,
+        rows: 1,
+        anchor: { x: 12, y: 28 },
+        hitbox: { offsetX: -10, offsetY: -10, width: 20, height: 14 },
+        animations: {
+          unlit: { row: 0, frames: [0], idleFrame: 0, fps: 1 },
+          lit:   { row: 0, frames: [1, 2], idleFrame: 1, fps: 6 },
         },
       },
     },
@@ -3351,6 +4471,31 @@ export function main() {
     gate_door: buildGateDoorSheet(),
     crumble_tile: buildCrumbleTileSheet(),
     trap_ambush: buildTrapAmbushSheet(),
+
+    // 29..38 V3.1 12-Gimmick Suite Sprites!
+    timed_switch: buildTimedSwitchSheet(),
+    timed_gate: buildTimedGateSheet(),
+    slippery_puddle: buildSlipperyPuddleSheet(),
+    current_tile: buildCurrentTileSheet(),
+    bouncer_guard: buildHumanoidSheet({
+      id: 'bouncer_guard',
+      hair: { hi: C.ESPRESSO, mid: C.INK, sh: C.INK },
+      guardHelmet: true,
+      sternBrows: true,
+      broadShoulders: true,
+      guardLantern: true,
+      innerPanel: { hi: C.GOLD, mid: C.OCHRE },
+      tunicHi: C.INDIGO,
+      tunicMid: C.NIGHT,
+      tunicShade: C.ABYSS,
+      skirtColor: { hi: C.CRIMSON, sh: C.MULBERRY },
+      feet: 'boots',
+    }),
+    hay_shelter: buildHayShelterSheet(),
+    rolling_barrel: buildRollingBarrelSheet(),
+    sand_whirlwind: buildSandWhirlwindSheet(),
+    guilt_echo: buildGuiltEchoSheet(),
+    memory_lantern: buildMemoryLanternSheet(),
   };
 
   for (const [key, canvas] of Object.entries(spriteCanvases)) {
@@ -3364,7 +4509,7 @@ export function main() {
   buildLogoShowcasePng(uiCanvases.logo, logoPreviewPath);
 
   console.log(
-    `Generated ${Object.keys(manifest.sprites).length} sprites, 9 UI assets (incl. way_back_home_logo.png), sprites-manifest.json, and ${contactPath}`
+    `Generated ${Object.keys(manifest.sprites).length} sprites, ${Object.keys(uiCanvases).length} UI assets (incl. way_back_home_logo.png), sprites-manifest.json (v${manifest.version}), and ${contactPath}`
   );
 }
 

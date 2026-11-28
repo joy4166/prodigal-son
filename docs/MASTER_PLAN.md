@@ -1,428 +1,429 @@
-# 돌아온 탕자: 함께 집으로 (Return of the Prodigal: Home Together) — MASTER PLAN
+# Way Back Home (돌아온 탕자: 함께 집으로) — MASTER PLAN v2.1
 
-> **문서 버전**: Phase 0 Revised v1.1  
-> **장르**: 2~4인 실시간 협동 탑다운 NDS 스타일 픽셀 모바일 웹 아케이드 (+ 1인 솔로 프리뷰 모드)  
-> **대상 환경**: 150~200명 규모 청년·청소년 수련회 (동시 60개 룸 / 200 웹소켓 세션, 스마트폰 세로 인앱/모바일 브라우저 중심)  
-> **성경 본문**: 누가복음 15장 11~32절 (두 아들의 비유 — 돌아온 탕자와 집 안의 맏아들)
+> **문서 버전**: Phase V2-0 Revised v2.1 (Major Gameplay, Topology & Cinematic Overhaul)  
+> **장르**: 2~4인 실시간 협동 2D 스크롤 탑다운 NDS 픽셀 모바일 웹 아케이드 (+ 1인 솔로 프리뷰 모드)  
+> **목표 플레이타임**: **10~15분** (8개 굴곡진 2D 서브스테이지, 실제 타일 BFS 최단 경로 `≥ 17,500 px`, 전 방향 균등 협동)  
+> **대상 환경**: 150~200명 규모 청년·청소년 수련회 (동시 60개 룸 / 200 웹소켓 세션, 스마트폰 `100dvh` 세로 인앱 브라우저 중심)  
+> **성경 본문**: 누가복음 15장 11~32절 (두 아들의 비유 — 돌아온 둘째 아들과 문밖에 선 맏아들)
 
 ---
 
-## 1. 아키텍처 개요 및 디렉터리 소유권
+## 1. 아키텍처 개요 및 v2.1 핵심 개편 방향
 
-본 프로젝트는 단일 Node.js (v26.13.1 ESM, `.mjs`) 프로세스 위에서 인메모리 정적 에셋 서빙과 권위 있는(Authoritative) 30Hz 멀티플레이어 시뮬레이션 서버를 구동하며, 클라이언트는 바닐라 HTML5 Canvas + WebSocket으로 동작합니다.
+v2.1은 1D 수직 직선 복도를 폐기하고, **4방향(`UP`, `DOWN`, `LEFT`, `RIGHT`) 모두가 필수 요구되는 8개의 `48x48` 타일(`768x768 px`) 광역 2D 굴곡 맵**, **서브스테이지 사전 미션 브리핑(`STAGE_BRIEFING`)**, **스위치·영구 개방 성문·붕괴 발판·매복 함정(`0.45s` `!` 예고)**, **추격자 AI(`leech_chase`, `pursuer_creditor`, `stalk_shadow`)**, 그리고 **장엄한 클라이맥스 및 여백 있는 별밤 엔딩(`Way Back Home`)** 으로 전면 확장합니다.
 
 ```text
 c:\Antigravity\Development\return-of-the-prodigal\
 ├── docs/
-│   ├── MASTER_PLAN.md          # [architect-planner] 게임 시스템·프로토콜·밸런스·인프라 명세
-│   ├── ART_BIBLE.md            # [architect-planner] NDS 픽셀 아트 규칙·32색 팔레트·스프라이트/맵 스키마
-│   ├── NARRATIVE_SCRIPT.md     # [architect-planner] 프롤로그/스테이지1~4/에필로그 대본 및 나눔 카드
-│   └── QA_REPORT.md            # [qa-verifier] E2E 모바일 검증 및 200인 부하 테스트 리포트
+│   ├── MASTER_PLAN.md          # [architect-planner] v2.1 게임 시스템·8서브스테이지·프로토콜·물리 안전 명세
+│   ├── ART_BIBLE.md            # [architect-planner] v2.1 28종 스프라이트·노출 경계 벽·48x48 맵·로고 명세
+│   ├── NARRATIVE_SCRIPT.md     # [architect-planner] v2.1 대본·미션 브리핑·죄책감 태그·미니멀 엔딩 스크립트
+│   └── QA_REPORT.md            # [qa-verifier] 타일 BFS 4방향 비중 검증, 1~4인 E2E, 200인 부하 리포트
 ├── shared/
-│   ├── constants.mjs           # [game-dev] 서버·클라이언트 공유 상수, 히트박스, 방향 배정/위임 순수 함수
-│   └── protocol.mjs            # [game-dev] WebSocket 메시지 타입, 직렬화/검증 헬퍼
+│   ├── constants.mjs           # [game-dev] 11단계 STAGES, 28종 히트박스, SHADOW_GUILT_TAGS, 조사 헬퍼
+│   └── protocol.mjs            # [game-dev] v2.1 WebSocket 메시지 계약 및 스키마 검증기
 ├── server/
-│   ├── index.mjs               # [game-dev] HTTP 정적 서버 + GET /healthz + WebSocket 엔트리포인트
-│   ├── room-manager.mjs        # [game-dev] 최대 80룸 관리, 방장 승계, 재접속 하이드레이션, GC
-│   └── game-sim.mjs            # [game-dev] 30Hz 권위 서버 물리·충돌·스테이지 서브페이즈 상태머신
+│   ├── index.mjs               # [game-dev] 인메모리 정적 캐시 HTTP 서버 + GET /healthz + WS 서버
+│   ├── room-manager.mjs        # [game-dev] 최대 80룸, 방장 승계, 전 페이즈 재접속 하이드레이션, GC
+│   └── game-sim.mjs            # [game-dev] 30Hz 2D 물리(4px 서브스텝 충돌)·스위치·추격 AI·클라이맥스 엔진
 ├── public/
-│   ├── index.html              # [game-dev] 모바일 세로 뷰포트 마크업 (100dvh 반응형)
-│   ├── css/style.css           # [game-dev] NDS 픽셀 UI, 터치 패드, 인앱 브라우저 대응 레이아웃
-│   ├── js/                     # [game-dev] 클라이언트 렌더러, 멀티터치 입력기, WebAudio, 컷신 오버레이
-│   └── assets/                 # [art-maker] sprites/, tiles/, ui/, maps/, comics/, preview/
+│   ├── index.html              # [game-dev] Way Back Home 타이틀, .canvas-bezel 브리핑 카드, 별밤 엔딩
+│   ├── css/style.css           # [game-dev] 100dvh 무스크롤 레이아웃, 미션 카드, 별밤 페이드인 연출
+│   ├── js/                     # [game-dev] 2D 카메라·엣지 나침반·죄책감 태그 상한 렌더러·칩튠 오디오
+│   └── assets/                 # [art-maker] sprites/, tiles/, ui/, maps/stage1_1..4_2.json, comics/, preview/
 ├── scripts/
-│   ├── generate-sprites.mjs    # [art-maker] pngjs 기반 캐릭터·오브젝트 스프라이트 생성기
-│   ├── generate-maps.mjs       # [art-maker] pngjs 타일셋 + stage1..4.json 맵 생성기
-│   ├── capture-screenshots.mjs # [qa-verifier] Playwright 모바일 스크린샷 캡처
-│   └── load-test-200p.mjs      # [qa-verifier] 60룸 / 200플레이어 동시 WebSocket 부하 검증
-└── tests/                      # [qa-verifier] node --test 단위/통합/멀티탭 E2E 테스트
+│   ├── generate-sprites.mjs    # [art-maker] 28종 스프라이트 + 수제 Way Back Home 로고 및 UI 생성기
+│   ├── generate-maps.mjs       # [art-maker] 48x48 8개 맵 + 실제 그리드 BFS 4방향 비중/우회 검증기
+│   ├── capture-screenshots.mjs # [qa-verifier] v2 마일스톤 모바일 스크린샷 자동 캡처
+│   └── load-test-200p.mjs      # [qa-verifier] 60룸 / 200플레이어 20Hz 실시간 부하 테스트
+└── tests/                      # [qa-verifier] 단위·기믹·그리드 BFS 토폴로지·멀티탭 E2E 테스트
 ```
 
 ---
 
-## 2. 핵심 공유 상수 및 히트박스 명세 (`shared/constants.mjs`)
+## 2. 공유 상수 및 히트박스 명세 (`shared/constants.mjs`)
 
-서버(`server/game-sim.mjs`)가 Phase 2 에셋(`sprites-manifest.json`) 생성 이전인 Phase 1에서도 단독 실행 및 단위 테스트가 가능하도록, 월드 좌표 기준 히트박스와 서브페이즈/프롬프트 ID 전체를 `shared/constants.mjs`에 정의합니다.
-
-### 2.1 월드 좌표계 및 AABB 공식 (`ART_BIBLE.md` §3.1/§3.3 100% 일치)
-- 모든 엔티티의 월드 좌표 `(x, y)`는 스프라이트 **발밑 접지 중심점(`24x32` 기준 로컬 `(12, 28)`)** 을 가리킵니다.
-- 임의 엔티티 `(x, y)`와 히트박스 `{ offsetX, offsetY, width, height }`에 대한 월드 AABB 구간은 다음과 같이 계산합니다:
-  - `left   = x + offsetX`
-  - `right  = x + offsetX + width`
-  - `top    = y + offsetY`
-  - `bottom = y + offsetY + height`
-- 두 AABB `A`, `B`의 충돌 판정은 `A.left < B.right && A.right > B.left && A.top < B.bottom && A.bottom > B.top`입니다.
-
-### 2.2 `shared/constants.mjs` 정식 상수 정의
+### 2.1 스테이지 목록 및 하위 호환 별칭 (`STAGE_ALIASES`)
 
 ```javascript
-export const GAME_WIDTH = 320;          // 논리 캔버스 너비 (20 타일)
-export const GAME_HEIGHT = 288;         // 논리 캔버스 높이 (18 타일)
+export const GAME_WIDTH = 320;          // 논리 뷰포트 너비 (20 타일)
+export const GAME_HEIGHT = 288;         // 논리 뷰포트 높이 (18 타일)
 export const TILE_SIZE = 16;            // 기본 타일 크기 (16x16 px)
 
-export const TICK_RATE = 30;            // 서버 시뮬레이션 틱 (30Hz, 33.333ms)
-export const SNAPSHOT_RATE = 20;        // 클라이언트 상태 브로드캐스트 (20Hz, 50ms)
+export const MAP_TILE_WIDTH = 48;       // v2 광역 2D 맵 가로 타일 수
+export const MAP_TILE_HEIGHT = 48;      // v2 광역 2D 맵 세로 타일 수
+export const MAP_PIXEL_WIDTH = 768;     // 48 * 16 px
+export const MAP_PIXEL_HEIGHT = 768;    // 48 * 16 px
+
+export const TICK_RATE = 30;            // 서버 물리 시뮬레이션 (30Hz)
+export const SNAPSHOT_RATE = 20;        // 클라이언트 스냅샷 브로드캐스트 (20Hz)
 
 export const ROOM_STATES = Object.freeze(['LOBBY', 'PLAYING', 'COMPLETE']);
 
 export const STAGES = Object.freeze([
   'PROLOGUE',
-  'STAGE_1',
-  'STAGE_2',
-  'STAGE_3',
-  'STAGE_4',
+  'STAGE_1_1',
+  'STAGE_1_2',
+  'STAGE_2_1',
+  'STAGE_2_2',
+  'STAGE_3_1',
+  'STAGE_3_2',
+  'STAGE_4_1',
+  'STAGE_4_2',
   'EPILOGUE',
   'COMPLETE',
 ]);
 
+export const ARCADE_STAGES = Object.freeze([
+  'STAGE_1_1',
+  'STAGE_1_2',
+  'STAGE_2_1',
+  'STAGE_2_2',
+  'STAGE_3_1',
+  'STAGE_3_2',
+  'STAGE_4_1',
+  'STAGE_4_2',
+]);
+
+export const STAGE_ALIASES = Object.freeze({
+  STAGE_1: 'STAGE_1_1',
+  STAGE_2: 'STAGE_2_1',
+  STAGE_3: 'STAGE_3_1',
+  STAGE_4: 'STAGE_4_1',
+});
+
+export function normalizeStageId(rawStage) {
+  if (!rawStage || typeof rawStage !== 'string') return null;
+  const upper = rawStage.trim().toUpperCase();
+  if (STAGE_ALIASES[upper]) return STAGE_ALIASES[upper];
+  return STAGES.includes(upper) ? upper : null;
+}
+
+// 200인 20Hz 스냅샷 대역폭 최적화를 위해 1바이트 정수 tagIdx(0..7)로만 전송하는 죄책감 태그 사전
+export const SHADOW_GUILT_TAGS = Object.freeze([
+  '염치가 없다!',
+  '네가 감히 돌아와?',
+  '품꾼으로도 안 써줄걸!',
+  '더러운 죄인!',
+  '다 네 탓이야!',
+  '문전박대당할걸!',
+  '살림을 다 날린 주제에!',
+  '아들 자격도 없어!',
+]);
+```
+
+### 2.2 시뮬레이션 서브페이즈 (`SIM_PHASES`), 프롬프트(`PROMPT_IDS`), 이펙트(`FX_EVENTS`)
+
+```javascript
 export const SIM_PHASES = Object.freeze([
-  'ROLE_INTRO',            // 스테이지 시작 직후 2.0초 역할/방향 확인 유예 구간 (위험/감소 일시정지)
-  'PLAYING',               // 일반 실시간 협동 플레이
-  'BANKRUPTCY_CLIMAX',     // Stage 1 북단 황금 왕좌 앞 강제 추심/파산 연출
-  'REPENTANCE_PROMPT',     // Stage 3 북단 회개 구역 도달 (모래폭풍 외력 정지 & 동시 회개 대기)
-  'ENCIRCLEMENT_STUN',     // Stage 4 북단 정죄의 그림자 완전 포위 스턴 (2.2초)
-  'FATHER_RESCUE',         // Stage 4 맨발의 아버지 질주 및 은혜의 파동(Shockwave) 확장
-  'RESTORATION_CUTSCENE',  // Stage 4 제일 좋은 옷/가락지/신발 회복 연출 후 EPILOGUE 전환
+  'STAGE_BRIEFING',             // 전 서브스테이지 시작 전 미션 브리핑 카드 & 전원 출발 확인 대기 (위험/타이머 정지)
+  'PROLOGUE_DEPOSIT_SHOWCASE',  // 프롤로그 Cut 3 유산 수령 직후 2.8초 45+ 코인 폭발 쇼케이스 (버튼 비활성)
+  'PLAYING',                    // 일반 실시간 2D 협동 플레이
+  'BANKRUPTCY_CLIMAX',          // Stage 1-2 황금 왕좌 앞 9.5초 4박자 군중 환호->냉소->스포트라이트->바닥 추락
+  'STAGE2_MIRAGE_CLIMAX',       // Stage 2-2 아버지 환영+집 모래 붕괴 및 동시 회개 다짐 프롬프트
+  'REPENTANCE_PROMPT',          // Stage 3-2 회개의 마루 도달 (풍압 정지 & 동시 회개 대기)
+  'ENCIRCLEMENT_STUN',          // Stage 4-2 ~40개 정죄의 그림자 3웨이브 포위 (3.2s 집결 + 2.6s 절망 홀드)
+  'FATHER_RESCUE',              // Stage 4-2 대문 빛 폭발 + 맨발 아버지 3.0s 질주 + 0.4s 프리즈 + 3.7s 3중 파동
+  'RESTORATION_CUTSCENE',       // Stage 4-2 12.0초 (대사당 4.0초 × 3단) 여유 있는 회복 및 잔칫집 입장 컷신
 ]);
 
 export const PROMPT_IDS = Object.freeze({
   PROLOGUE_CUT_0: 'prologue_cut_0',
   PROLOGUE_CUT_1: 'prologue_cut_1',
-  PROLOGUE_CUT_2: 'prologue_cut_2',
-  PROLOGUE_CUT_3: 'prologue_cut_3',
-  PROLOGUE_ACCEPT: 'prologue_accept',   // [ 유산 수락하기 ] -> ₩ 100,000,000
-  STAGE3_REPENT: 'stage3_repent',       // [ 하늘과 아버지께로 돌아가기 ]
+  PROLOGUE_ACCEPT: 'prologue_accept',               // Cut 3(유산 주머니): [ 아버지의 유산 두 손으로 받기 ]
+  PROLOGUE_CUT_3: 'prologue_cut_3',                 // 2.8s 쇼케이스 종료 후 Cut 4: [ 먼 나라로 출발하기 ]
+  STAGE_BRIEFING_CONFIRM: 'stage_briefing_confirm', // 각 서브스테이지 시작 전: [ 목표 확인 · 출발하기 ]
+  STAGE2_REPENT: 'stage2_repent',                   // Stage 2-2 환영 붕괴 후: [ 아버지께 잘못을 빌고 집으로 돌아가자 ]
+  STAGE3_REPENT: 'stage3_repent',                   // Stage 3-2 회개의 마루: [ 하늘과 아버지께로 돌아가기 ]
   EPILOGUE_CUT_0: 'epilogue_cut_0',
   EPILOGUE_CUT_1: 'epilogue_cut_1',
   EPILOGUE_CUT_2: 'epilogue_cut_2',
-  EPILOGUE_CUT_3: 'epilogue_cut_3',
-  EPILOGUE_COMPLETE: 'epilogue_complete', // [ 공동체 나눔 카드로 이동 ]
+  EPILOGUE_COMPLETE: 'epilogue_complete',           // Epilogue Cut 4 확인 버튼: [ 엔딩으로 ]
 });
 
-export const DIRS = Object.freeze(['UP', 'DOWN', 'LEFT', 'RIGHT']);
-
-export const WIND_VECTORS_8 = Object.freeze([
-  { id: 'W',  label: '◀ 서풍',   dx: -1, dy: 0 },
-  { id: 'E',  label: '▶ 동풍',   dx:  1, dy: 0 },
-  { id: 'S',  label: '▼ 남풍',   dx:  0, dy: 1 },
-  { id: 'N',  label: '▲ 북풍',   dx:  0, dy: -1 },
-  { id: 'SW', label: '↙ 남서풍', dx: -Math.SQRT1_2, dy:  Math.SQRT1_2 },
-  { id: 'SE', label: '↘ 남동풍', dx:  Math.SQRT1_2, dy:  Math.SQRT1_2 },
-  { id: 'NW', label: '↖ 북서풍', dx: -Math.SQRT1_2, dy: -Math.SQRT1_2 },
-  { id: 'NE', label: '↗ 북동풍', dx:  Math.SQRT1_2, dy: -Math.SQRT1_2 },
-]);
-
-export const PLAYER_LIMITS = Object.freeze({
-  MIN_COOP_PLAYERS: 2,
-  MAX_PLAYERS: 4,
-  ALLOW_SOLO_PREVIEW: true,
+export const FX_EVENTS = Object.freeze({
+  WEALTH_DEPOSIT: 'WEALTH_DEPOSIT',
+  COIN_LEECH: 'COIN_LEECH',
+  DEBT_HIT: 'DEBT_HIT',
+  BANKRUPT: 'BANKRUPT',
+  SPOTLIGHT_ISOLATE: 'SPOTLIGHT_ISOLATE',
+  FLOOR_DROP: 'FLOOR_DROP',
+  PIG_LAUNCH: 'PIG_LAUNCH',
+  CAROB_EAT: 'CAROB_EAT',
+  CHECKPOINT_RESET: 'CHECKPOINT_RESET',
+  SWITCH_OPEN: 'SWITCH_OPEN',
+  TRAP_ALERT: 'TRAP_ALERT',
+  THORN_PRICK: 'THORN_PRICK',
+  MIRAGE_FADE: 'MIRAGE_FADE',
+  SHADOW_HIT: 'SHADOW_HIT',
+  GATE_LIGHT_BURST: 'GATE_LIGHT_BURST',
+  FATHER_RESCUE: 'FATHER_RESCUE',
+  TRIPLE_SHOCKWAVE: 'TRIPLE_SHOCKWAVE',
+  RESTORE_ROBE: 'RESTORE_ROBE',
 });
+```
 
-// 월드 (x, y) = 발밑 앵커 기준 상대 오프셋 (ART_BIBLE.md §3.3과 완전 동일)
-export const PLAYER_HITBOX = Object.freeze({
-  offsetX: -6,
-  offsetY: -8,
-  width: 12,
-  height: 10,
-});
+### 2.3 엔티티 월드 히트박스 (`PLAYER_HITBOX` & `ENTITY_HITBOXES`, `ART_BIBLE.md` §3.1 바이트 일치)
+월드 `(x, y)` 발밑 접지 앵커 기준 `AABB = [x + offsetX, x + offsetX + width] × [y + offsetY, y + offsetY + height]`:
+
+```javascript
+export const PLAYER_HITBOX = Object.freeze({ offsetX: -6, offsetY: -8, width: 12, height: 10 });
 
 export const ENTITY_HITBOXES = Object.freeze({
-  temptress:      { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  false_friend:   { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  pig:            { offsetX: -8,  offsetY: -10, width: 16, height: 10 },
-  creditor:       { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  accuser_shadow: { offsetX: -7,  offsetY: -9,  width: 14, height: 11 },
-  father:         { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  elder_brother:  { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  carob_pod:      { offsetX: -7,  offsetY: -10, width: 14, height: 12 },
-  luxury_chest:   { offsetX: -9,  offsetY: -12, width: 18, height: 14 },
-  banquet_table:  { offsetX: -20, offsetY: -16, width: 40, height: 18 },
-  throne:         { offsetX: -18, offsetY: -22, width: 36, height: 24 },
-  mirage_house:   { offsetX: -18, offsetY: -24, width: 36, height: 28 },
+  temptress:        { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
+  false_friend:     { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
+  party_dancer:     { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
+  wine_table:       { offsetX: -13, offsetY: -12, width: 26, height: 14 },
+  feast_cart:       { offsetX: -13, offsetY: -12, width: 26, height: 14 },
+  luxury_chest:     { offsetX: -9,  offsetY: -12, width: 18, height: 14 },
+  throne:           { offsetX: -18, offsetY: -22, width: 36, height: 24 },
+  pig:              { offsetX: -8,  offsetY: -10, width: 16, height: 10 },
+  creditor:         { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
+  pursuer_creditor: { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
+  carob_pod:        { offsetX: -7,  offsetY: -10, width: 14, height: 12 },
+  cactus:           { offsetX: -7,  offsetY: -10, width: 14, height: 12 },
+  dust_devil:       { offsetX: -8,  offsetY: -10, width: 16, height: 12 },
+  mirage_house:     { offsetX: -18, offsetY: -24, width: 36, height: 28 },
+  mirage_room:      { offsetX: -18, offsetY: -24, width: 36, height: 28 },
+  mirage_food:      { offsetX: -18, offsetY: -24, width: 36, height: 28 },
+  mirage_smile:     { offsetX: -18, offsetY: -24, width: 36, height: 28 },
+  accuser_shadow:   { offsetX: -7,  offsetY: -9,  width: 14, height: 11 },
+  father:           { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
+  elder_brother:    { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
+  banquet_table:    { offsetX: -20, offsetY: -16, width: 40, height: 18 },
+  switch_plate:     { offsetX: -8,  offsetY: -8,  width: 16, height: 12 },
+  gate_door:        { offsetX: -16, offsetY: -14, width: 32, height: 16 },
+  crumble_tile:     { offsetX: -7,  offsetY: -7,  width: 14, height: 14 },
+  trap_ambush:      { offsetX: -8,  offsetY: -8,  width: 16, height: 16 },
 });
+```
 
+### 2.4 스테이지 밸런스 및 물리 안전 상수 (`STAGE_CONFIG`)
+
+```javascript
 export const PHYSICS = Object.freeze({
-  BASE_SPEED: 84,                       // 기본 이동 속도 (px/sec)
-  DIAGONAL_FACTOR: Math.SQRT1_2,        // 대각선 이동 시 속도 정규화 (0.7071)
+  BASE_SPEED: 84,
+  DIAGONAL_FACTOR: Math.SQRT1_2,
   PLAYER_HITBOX,
-  IFRAME_SEC: 0.65,                     // 피격 후 무적 시간 (연속 다단히트 방지)
-  ROLE_INTRO_SEC: 2.0,                  // 스테이지 진입 시 방향키 배정 확인 유예 시간
+  IFRAME_SEC: 0.65,
+  RESPAWN_INVULN_SEC: 1.0,
+  MAX_SUBSTEP_PX: 4,                    // 모든 강제 넉백/비행 시 벽·성문 관통 방지용 최대 서브스텝 (<= 4px)
 });
 
 export const STAGE_CONFIG = Object.freeze({
-  INITIAL_WEALTH: 100_000_000,          // 프롤로그 유산 수령액: ₩ 100,000,000
+  INITIAL_WEALTH: 100_000_000,
+  PROLOGUE_DEPOSIT_SHOWCASE_SEC: 2.8,
+
+  TRAPS: {
+    CRUMBLE_SHAKE_SEC: 0.65,            // 밟은 후 0.65s 진동 뒤 함몰
+    CRUMBLE_PIT_SEC: 3.5,               // 3.5s 낭떠러지 구멍 유지 후 복구
+    AMBUSH_TELEGRAPH_SEC: 0.45,         // 매복 함정 발동 0.45s 전 '!' 머리 위 경고
+    AMBUSH_TRIGGER_RADIUS: 72,
+  },
 
   STAGE_1: {
     BASE_DEBT_HIT: 4_500_000,
-    DEBT_GROWTH_BASE: 1.55,             // Math.round(4_500_000 * Math.pow(1.55, temptationHits))
-    THRONE_TRAP_Y: 176,                 // 황금 왕좌 앞 강제 파산 트리거 Y좌표 (왕좌 y=96 도달 불가)
-    THRONE_BLOCK_Y: 144,                // 왕좌 전면 물리적 북진 차단선
-    THRONE_DRAIN_INTERVAL_SEC: 0.35,    // 왕좌 함정 진입 시 강제 추심 간격
-    BANKRUPTCY_OUTRO_SEC: 2.4,          // 파산 확정 후 암전/대사 연출 시간
+    DEBT_GROWTH_BASE: 1.55,
+    LEECH_AGGRO_RADIUS: 125,
+    LEECH_CHASE_SPEED: 62,
+    LEECH_COOLDOWN_SEC: 1.8,
+    CLIMAX_TRIGGER_DIST: 76,
+    CLIMAX_TARGET_DEBT: -9_999_999,
+    CLIMAX_BEAT1_CHEER_SEC: 2.8,
+    CLIMAX_BEAT2_SCATTER_SEC: 2.4,
+    CLIMAX_BEAT3_SPOTLIGHT_SEC: 2.6,
+    CLIMAX_BEAT4_DROP_SEC: 1.7,
   },
 
   STAGE_2: {
     INITIAL_HUNGER: 100,
     MAX_HUNGER: 100,
-    HUNGER_DRAIN_PER_SEC: 5.5,          // PLAYING 페이즈 중 초당 허기 감소량
-    MIN_SPEED_FACTOR: 0.38,             // speedFactor = 0.38 + 0.62 * (hunger / 100)
+    HUNGER_DRAIN_PER_SEC: 5.5,
+    MIN_SPEED_FACTOR: 0.38,
     MAX_SPEED_DELTA: 0.62,
-    CAROB_RESTORE: 28,                  // 쥐엄나무 열매 회복량 (+28)
-    CAROB_RESPAWN_SEC: 8.0,             // 소프트락 방지용 열매 재생성 주기
-    STARVATION_GRACE_SEC: 1.5,          // 허기 0 지속 시 탈진 리셋 유예 시간
-    RESPAWN_HUNGER_FLOOR: 60,           // 체크포인트 복귀 시 최소 보장 허기
-    RESPAWN_INVULN_SEC: 1.0,            // 체크포인트 복귀 시 보호 무적 시간
+    CAROB_RESTORE: 28,
+    CAROB_RESPAWN_SEC: 8.0,
+    STARVATION_GRACE_SEC: 1.5,
+    PIG_LAUNCH_DIST_PX: 64,             // 돼지 충돌 시 64px 포물선 비행 (리셋 없음!)
+    PIG_LAUNCH_DURATION_SEC: 0.55,
+    PIG_LAUNCH_HUNGER_PENALTY: 12,
+    PURSUER_SPAWN_DELAY_SEC: 2.5,       // 출발 및 체크포인트 리스폰 시 브레드크럼 초기화 후 2.5s 재유예
+    PURSUER_SPEED: 62,
+    MIRAGE_FATHER_TRIGGER_DIST: 36,
+    MIRAGE_CRUMBLE_LEAD_SEC: 1.8,
   },
 
   STAGE_3: {
-    SANDSTORM_PERIOD_SEC: 5.0,          // 5초 주기 전방향 모래폭풍 방향 전환
-    SANDSTORM_WARN_SEC: 1.2,            // 전환 1.2초 전 HUD 풍향 사전 경고
-    SANDSTORM_PUSH_SPEED: 38,           // 모래폭풍 외력 속도 (px/sec)
-    MIRAGE_DISSOLVE_RADIUS: 36,         // 신기루 집 소멸 감지 반경 (px, 중심 거리 기준)
-    MIRAGE_SLOW_FACTOR: 0.70,           // 신기루 현혹 시 일시 감속 배율
-    MIRAGE_SLOW_SEC: 1.2,               // 신기루 현혹 지속 시간
-    REPENTANCE_ZONE_Y: 112,             // 북단 동시 회개 프롬프트 활성화 및 풍압 해제 Y좌표
+    SANDSTORM_PERIOD_SEC: 5.0,
+    SANDSTORM_WARN_SEC: 1.2,
+    SANDSTORM_PUSH_SPEED: 62,
+    CACTUS_KNOCKBACK_PX: 36,
+    CACTUS_STAGGER_SEC: 0.40,
+    MIRAGE_DISSOLVE_RADIUS: 40,
+    MIRAGE_SLOW_FACTOR: 0.70,
+    MIRAGE_SLOW_SEC: 1.2,
+    REPENTANCE_TRIGGER_DIST: 44,
   },
 
   STAGE_4: {
-    EARLY_ZONE_Y: 640,                  // 남단: 경미한 넉백 구간 (y > 640)
-    DENSE_ZONE_Y: 272,                  // 중단: 밀집 추격 구간 (272 < y <= 640)
-    ENCIRCLEMENT_TRIGGER_Y: 224,        // 북단: 회피 불가 포위 스턴 발동 Y좌표
-    KNOCKBACK_PX: 28,                   // 정죄의 그림자 접촉 시 남쪽 넉백 거리
-    STAGGER_SEC: 0.35,                  // 접촉 시 경직 시간
-    ENCIRCLEMENT_STUN_SEC: 2.2,         // 포위 절망 연출 시간 -> 이후 맨발의 아버지 등장
-    FATHER_RUN_SPEED: 148,              // 맨발로 달려오는 아버지 속도 (px/sec)
-    SHOCKWAVE_MAX_RADIUS: 260,          // 은혜의 파동 반경 (모든 그림자 즉시 소멸)
-    RESTORATION_OUTRO_SEC: 3.2,         // 회복 예복 변신 및 대문 입장 연출 시간
+    SHADOW_STALK_RADIUS: 155,
+    SHADOW_STALK_SPEED: 56,
+    SHADOW_KNOCKBACK_PX: 64,
+    SHADOW_SLIDE_SEC: 0.42,
+    SHADOW_INVULN_SEC: 0.85,
+    CLIMAX_TRIGGER_DIST: 88,
+    WAVE1_RING_COUNT: 10,
+    HORDE_EXTRA_COUNT: 30,              // 총 40개 정죄의 그림자 군집
+    HORDE_SWARM_BUILD_SEC: 3.2,
+    DESPAIR_HOLD_SEC: 2.6,
+    FATHER_SPRINT_SEC: 3.0,
+    IMPACT_FREEZE_SEC: 0.4,
+    TRIPLE_SHOCKWAVE_SEC: 3.7,
+    RESTORATION_LINE_SEC: 4.0,          // 회복 대사 1줄당 4.0초 × 3줄 = 12.0초
+    RESTORATION_OUTRO_SEC: 12.0,
+  },
+
+  ENDING: {
+    LOGO_PURE_HOLD_SEC: 2.8,            // 2.8s 순수 로고 홀드 (버튼 클릭 비활성 보호)
+    FADE_IN_UNLOCK_SEC: 3.8,            // 문구 페이드인 후 3.8s 시점에 [ 타이틀로 돌아가기 ] 활성화
   },
 });
 ```
 
 ---
 
-## 3. 협동 조작 체계, 스테이지 순환 배정 및 이탈자 자동 위임
+## 3. 8개 광역 2D 서브스테이지 토폴로지, 그리드 BFS 증명 & 역할 순환
 
-한 명의 캐릭터(**탕자**)를 방에 참가한 모든 플레이어가 함께 조종합니다.
+### 3.1 실제 타일 그리드 BFS 기반 4방향 균형 및 무지름길(No-Shortcut) 증명 규칙
+단순히 맵 JSON의 `waypoints[]` 배열 수치만 합산하는 것을 금지하고, **`48 × 48` 실제 충돌 타일 그리드(`layers.collision`) 위에서 수학적 BFS 검증**을 의무화합니다 (`scripts/generate-maps.mjs` 및 단위 테스트 강제 검증):
+1. **경유 구간 보행 보장**: 성문 개방 시 모든 `waypoints[i] -> waypoints[i+1]` 구간 및 플레이어 히트박스(`12x10` + 여유폭 최소 `32px`)가 `collision === 0` 타일 위로 100% 통과 가능해야 합니다.
+2. **실제 그리드 BFS 지름길 차단 증명**:
+   - `spawn → (필수 switch_plate 우회점) → midCheckpoint → midCheckpoint2 → goal`을 잇는 **실제 `48x48` 타일 그리드 최단 경로(Grid-BFS Shortest Path)** 에 벽 빈틈을 통한 의도치 않은 지름길이 없어야 하며,
+   - **그리드 BFS 최단 경로 자체**가 서브스테이지당 **`≥ 2,000 px`** (8개 합산 **`≥ 17,500 px`**)를 충족하고,
+   - **그리드 BFS 스텝 방향 분해** 시 개별 서브스테이지마다 `UP`, `DOWN`, `LEFT`, `RIGHT` **각 방향 비중 `≥ 15%`**, 8개 합산 **각 방향 비중 `≥ 20%`** 를 반드시 통과해야 합니다.
+3. **엔티티 경로 무결성**: 모든 `patrol_x`, `patrol_y`, `wander_box`, `orbit` 엔티티의 전체 궤적은 `collision === 0` 타일 위에만 놓여야 합니다.
 
-### 3.1 기본 방향 배정 순수 함수 (`getAssignedDirections(playerCount, stageId, slotIndex)`)
+### 3.2 2D 물리 안전 및 소프트락 방지 3대 규칙
+1. **`<= 4px` 서브스텝 충돌 클램핑 (벽 및 닫힌 성문 관통 원천 차단)**:
+   - 일반 이동뿐 아니라 **모든 강제 변위** — Stage 2 `PIG_LAUNCH` (`64px` 포물선 아크), Stage 3 `cactus` (`36px` 넉백) 및 강풍 밀림, Stage 4 `accuser_shadow` (`64px` 슬라이드 넉백) — 는 반드시 `PHYSICS.MAX_SUBSTEP_PX` (`<= 4px`) 단위로 쪼개어 매 스텝 `canOccupy(nextX, nextY)`(벽 `collision === 1` **및 `state === 'closed'`인 모든 `gate_door` AABB를 고체 장애물로 포함**)를 검사합니다. 벽이나 닫힌 성문에 닿으면 그 앞 안전 좌표에서 즉시 멈추어 벽 속 갇힘이나 미개방 성문 강제 통과가 절대 발생하지 않습니다.
+2. **성문 영구 개방 래치 (Permanent Gate Latch)**:
+   - 한 번 `switch_plate`를 밟아 `pressed`가 되면 연결된 `gate_door`는 해당 서브스테이지가 끝날 때까지 **체크포인트 리셋 후에도 영구히 `open` 상태를 유지**합니다 (`midCheckpoint`가 성문 너머에 있을 때 역방향 갇힘 방지).
+3. **추격 추심원 스폰 캠핑 방지 (Pursuer Spawn-Camp Guard)**:
+   - Stage 2에서 체크포인트 리셋(`pursuer_creditor` 체포, 기아 탈진, `crumble_tile` 추락) 발생 시: 즉시 **브레드크럼 링버퍼를 비우고 기존 `pursuer_creditor`를 디스폰**하며, 플레이어에게 `1.0s` 무적을 부여한 뒤 **`2.5s` 유예 시간이 지난 뒤에야** 해당 체크포인트 뒤편에서 추심원을 재스폰합니다.
 
-1. **1P 솔로 프리뷰 모드 (`playerCount === 1`)**:
-   - 슬롯 0이 `['UP', 'DOWN', 'LEFT', 'RIGHT']` 4방향 전체를 소유합니다.
-   - 모바일 하단 4방향 십자 D-Pad + 데스크톱 키보드(`WASD` / `ArrowKeys` / `Space`·`Enter`)가 동시 작동합니다.
-
-2. **2P 협동 모드 (`playerCount === 2`)**:
-   - 홀수 스테이지(`STAGE_1`, `STAGE_3`): `Slot 0` = `['UP', 'DOWN']`, `Slot 1` = `['LEFT', 'RIGHT']`
-   - 짝수 스테이지(`STAGE_2`, `STAGE_4`): `Slot 0` = `['LEFT', 'RIGHT']`, `Slot 1` = `['UP', 'DOWN']`
-
-3. **3P 협동 모드 (`playerCount === 3`, 스테이지별 순환 배정)**:
-   - 매 스테이지마다 2방향을 담당하는 '길잡이(Dual-Key)' 슬롯이 순환하고 나머지 2명의 단일 방향키도 바뀝니다:
-
-   | 스테이지 | Slot 0 (P1) | Slot 1 (P2) | Slot 2 (P3) |
-   | :--- | :--- | :--- | :--- |
-   | `STAGE_1` | `['UP', 'DOWN']` | `['LEFT']` | `['RIGHT']` |
-   | `STAGE_2` | `['RIGHT']` | `['LEFT', 'UP']` | `['DOWN']` |
-   | `STAGE_3` | `['DOWN']` | `['LEFT']` | `['UP', 'RIGHT']` |
-   | `STAGE_4` | `['UP', 'LEFT']` | `['RIGHT']` | `['DOWN']` |
-
-4. **4P 완전체 협동 모드 (`playerCount === 4`)**:
-   - 1인 1방향 전담, 매 스테이지 시계방향 순환 (`DIRS[(slotIndex + stageIndexOffset) % 4]`):
-
-   | 스테이지 | Slot 0 (P1) | Slot 1 (P2) | Slot 2 (P3) | Slot 3 (P4) |
-   | :--- | :--- | :--- | :--- | :--- |
-   | `STAGE_1` | `['UP']` | `['RIGHT']` | `['DOWN']` | `['LEFT']` |
-   | `STAGE_2` | `['RIGHT']` | `['DOWN']` | `['LEFT']` | `['UP']` |
-   | `STAGE_3` | `['DOWN']` | `['LEFT']` | `['UP']` | `['RIGHT']` |
-   | `STAGE_4` | `['LEFT']` | `['UP']` | `['RIGHT']` | `['DOWN']` |
-
-*(프롤로그/에필로그 등 비이동 스테이지에서는 `STAGE_1` 기준 기본 배정을 반환합니다.)*
-
-### 3.2 연결 단절 슬롯 임시 위임 및 복귀 함수 (`getEffectiveDirections(playerCount, stageId, connectedSlots)`)
-- 수련회 중 특정 조원의 스마트폰 화면이 잠겨 일시 연결 해제(`connected === false`)되더라도 나머지 조원이 게임을 멈추지 않고 진행할 수 있도록, `shared/constants.mjs`에 결정론적 위임 함수 `getEffectiveDirections(playerCount, stageId, connectedSlots)`를 제공합니다:
-  1. 오름차순 정렬된 활성 슬롯 배열 `active = [...connectedSlots].sort((a, b) => a - b)`를 구합니다 (`active.length === 0`이면 빈 맵 반환).
-  2. 먼저 각 슬롯 `s ∈ [0..playerCount-1]`의 기본 `getAssignedDirections(playerCount, stageId, s)`를 조회합니다.
-  3. 연결된 슬롯은 자기 기본 방향을 그대로 보유하고, **연결이 끊긴 슬롯 `d`의 각 방향키는 오름차순 순서대로 `active[orphanIdx % active.length]`에게 라운드로빈 임시 위임(`fallbackDirs`)** 합니다.
-  4. 끊겼던 플레이어가 `reconnectToken`으로 재접속하는 즉시 `getEffectiveDirections`가 재계산되어 원래 주인 슬롯으로 방향키가 자동 복구되며 `room_roster`가 브로드캐스트됩니다.
-
-### 3.3 스테이지 진입 유예 서브페이즈 (`phase === 'ROLE_INTRO'`, `2.0초`)
-- `STAGE_1` ~ `STAGE_4` 진입 직후 첫 **`2.0초`(`PHYSICS.ROLE_INTRO_SEC`)** 동안 시뮬레이션은 `phase = 'ROLE_INTRO'` 상태를 유지합니다.
-- 이 `2.0초` 동안 플레이어들은 새로 바뀐 자신의 방향 화살표 배너(`"이번 장 나의 방향: [ ▲ 위 ]"`)를 확인하고 제자리 연습 입력만 확인하며, **Stage 2의 허기 감소(`5.5/sec`), Stage 3의 모래폭풍 타이머 및 풍압 밀림, 모든 적 순찰/충돌 판정이 일시 정지**됩니다. `2.0초` 경과 즉시 `phase = 'PLAYING'`으로 전환됩니다.
+### 3.3 8단계 역할 순환 매트릭스 (`stageRotationIndex = 0..7`)
+- **1P 솔로**: `['UP', 'DOWN', 'LEFT', 'RIGHT']`
+- **2P 협동**: 짝수 인덱스(`0,2,4,6`) `P1:['UP','DOWN'], P2:['LEFT','RIGHT']` / 홀수 인덱스(`1,3,5,7`) `P1:['LEFT','RIGHT'], P2:['UP','DOWN']`
+- **3P 협동**:
+  - `0 (STAGE_1_1)`: `P1:['UP','DOWN'], P2:['LEFT'], P3:['RIGHT']`
+  - `1 (STAGE_1_2)`: `P1:['RIGHT'], P2:['LEFT','UP'], P3:['DOWN']`
+  - `2 (STAGE_2_1)`: `P1:['DOWN'], P2:['LEFT'], P3:['UP','RIGHT']`
+  - `3 (STAGE_2_2)`: `P1:['UP','LEFT'], P2:['RIGHT'], P3:['DOWN']`
+  - `4 (STAGE_3_1)`: `P1:['LEFT'], P2:['DOWN','RIGHT'], P3:['UP']`
+  - `5 (STAGE_3_2)`: `P1:['UP'], P2:['DOWN'], P3:['LEFT','RIGHT']`
+  - `6 (STAGE_4_1)`: `P1:['DOWN','RIGHT'], P2:['UP'], P3:['LEFT']`
+  - `7 (STAGE_4_2)`: `P1:['LEFT'], P2:['UP','DOWN'], P3:['RIGHT']`
+- **4P 협동**: `CLOCKWISE_DIRS[(slotIndex + stageRotationIndex) % 4]` (`['UP', 'RIGHT', 'DOWN', 'LEFT']`).
 
 ---
 
-## 4. 스테이지별 상세 게임플레이 메커니즘 및 전환 규칙
+## 4. 스테이지별 상세 시나리오 및 기믹 사양
 
-모든 아케이드 스테이지(`STAGE_1` ~ `STAGE_4`)는 `width = 20` 타일(`320px`), `height = 60` 타일(`960px`) 수직 스크롤 탑다운 맵에서 남쪽 `spawn`(`y = 912`)에서 출발해 북쪽 `goalY`(`y = 96`)로 전진합니다.
+### 4.1 PROLOGUE — Cut 3 양손 유산 수령 & `2.8s` 코인 쇼케이스
+1. `Cut 1`(`prologue_cut_0`) → `Cut 2`(`prologue_cut_1`) 진행 후 **`Cut 3`(`prologue_3.png`)** 에서 **`PROMPT_IDS.PROLOGUE_ACCEPT` (`[ 아버지의 유산 두 손으로 받기 ]`)** 가 활성화되며 주머니에 황금 광채가 맥동합니다.
+2. 전원 수락 즉시 `phase = 'PROLOGUE_DEPOSIT_SHOWCASE'`(`2.8s`) 진입:
+   - 이 `2.8s` 동안 `activePromptId = null`, `promptActive = false`로 설정되어 중복 클릭 없이 **45개 이상의 금화 분수(`WEALTH_DEPOSIT`) + `+ ₩ 100,000,000 유산 수령!!` 배너 + 상단 HUD `₩ 0 → ₩ 100,000,000` 롤링 상승**을 온전히 감상합니다.
+3. `2.8s` 경과 시 자동으로 **`Cut 4`(`prologue_4.png`, `promptId: 'prologue_cut_3'`, `promptActive: true`)** 로 전환되며, 전원 `[ 먼 나라로 출발하기 ]` 확인 시 `STAGE_1_1` (`STAGE_BRIEFING`)로 진입합니다.
 
-### 4.1 PROLOGUE — 아버지의 집을 떠나다
-- 4컷의 픽셀 만화(`prologue_1.png` ~ `prologue_4.png`)가 순차 표시됩니다 (`promptId: 'prologue_cut_0'..'prologue_cut_3'`). 각 컷은 방장 확인 또는 전원 동의로 다음 컷으로 넘어갑니다.
-- Cut 4 직후 동시 협동 프롬프트 **`promptId: 'prologue_accept'` (`[ 유산 수락하기 ]`)** 가 활성화됩니다.
-- 현재 연결된 모든 플레이어가 동의(`confirmedSlots.length >= requiredCount`)하면 자산이 **`₩ 100,000,000`** 으로 세팅되며 `STAGE_1`로 진입합니다.
+### 4.2 STAGE 1 (`STAGE_1_1`, `STAGE_1_2`) — 거머리 친구 AI & 9.5초 4박자 파산 추락
+- `false_friend` (`leech_chase` AI): `125px` 내 감지 시 `62 px/s` 추격 → 접촉 시 `"고마워~! 오늘 술값은 네가 내는 거지?"` + `COIN_LEECH` 금화 비산 + 지수 부채 차감(`Math.round(4_500_000 * Math.pow(1.55, temptationHits))`, `1.8s` 쿨타임). `STAGE_1_1` 자산·유혹 횟수는 `STAGE_1_2`로 승계됩니다.
+- **Stage 1-2 황금 왕좌 클라이맥스 (`BANKRUPTCY_CLIMAX`, `9.5초` 4박자)**:
+  - `Beat 1 (0.0~2.8s)`: 군중이 몰려와 `"오늘도 <withSubjectParticle(hostName)> 쏜다!!"` 환호하며 `-₩ 9,999,999` 이하 적자로 강탈.
+  - `Beat 2 (2.8~5.2s)`: `"뭐야? 빈털터리잖아? 돈 없으면 당장 꺼져!"` 냉소 후 모든 NPC 화면 밖 사방 도주.
+  - `Beat 3 (5.2~7.8s)`: 전체 조명 암전(`SPOTLIGHT_ISOLATE`) + `prodigal_ragged` 단독 원형 스포트라이트 독백.
+  - `Beat 4 (7.8~9.5s)`: 바닥 붕괴 추락(`FLOOR_DROP`) → `STAGE_2_1` 진입.
 
-### 4.2 STAGE_1 — 먼 나라의 화려한 거리 (지수 부채 공식 & 황금 왕좌 강제 파산)
-- **외형**: `prodigal_rich`.
-- **지수적 자산 차감 공식 (`phase === 'PLAYING'`)**:
-  - `temptress`, `false_friend`, `luxury_chest`와 AABB 충돌 시(무적시간 `0.65s` 적용):
-    ```javascript
-    const drain = Math.round(4_500_000 * Math.pow(1.55, temptationHits));
-    wealth = Math.max(0, wealth - drain);
-    temptationHits += 1;
-    ```
-  - 6회 피격 누적 시 합계 차감액이 1억 원을 초과하여 즉시 `wealth = 0`에 도달합니다. (`luxury_chest`는 획득 즉시 `opened` 상태가 되어 재충돌하지 않으며 동일 공식 1회 발동)
-- **북단 도달 불가 '황금 왕좌(`throne`)' 강제 파산 클라이맥스 (`phase === 'BANKRUPTCY_CLIMAX'`)**:
-  - 플레이어가 장애물을 모두 피해 북단 레드카펫 함정선(`prodigal.y <= 176`, `THRONE_TRAP_Y`)에 진입하면 즉시 `phase = 'BANKRUPTCY_CLIMAX'`로 전환됩니다:
-    1. `prodigal.y = Math.max(prodigal.y, 144)`로 왕좌(`y = 96`) 접근이 물리적으로 봉쇄됩니다.
-    2. `0.35초` 간격으로 강제 추심 틱이 발생하며 위 지수 공식(`Math.round(4_500_000 * Math.pow(1.55, temptationHits))`)이 연속 적용되어 남은 자산이 `₩ 0`까지 빠르게 소진됩니다.
-  - 일반 구간이든 왕좌 앞이든 `wealth === 0` 도달 시 `phase = 'BANKRUPTCY_CLIMAX'` 암전 연출(`2.4초`, 거짓 친구들의 배신 대사)이 재생된 후 자동으로 `STAGE_2`로 전환됩니다.
+### 4.3 STAGE 2 (`STAGE_2_1`, `STAGE_2_2`) — 포물선 돼지 튕김, 추심원 & 아버지 신기루
+- `pig` 충돌 시 체크포인트 리셋 없이 **`64px` 포물선 `PIG_LAUNCH`(`0.55s` 체공·구르기 + `-12` 허기, `<= 4px` 서브스텝 벽 충돌 준수)** 발동.
+- `pursuer_creditor`: 출발/리스폰 `2.5s` 후 등장해 브레드크럼 경로를 `62 px/s`로 추격(`"거기 서라! 빚 갚기 전엔 절대 못 간다!"`); 접촉 시 활성 체크포인트 리셋.
+- **Stage 2-2 클라이맥스 (`STAGE2_MIRAGE_CLIMAX`)**: 모래 언덕 끝 `mirage_house` + 손 흔드는 `father` 반경 `36px` 도달 시 `1.8s`간 아버지와 집이 함께 모래로 붕괴(`MIRAGE_FADE`) → 주저앉은 탕자 앞 **`PROMPT_IDS.STAGE2_REPENT` (`[ 아버지께 잘못을 빌고 집으로 돌아가자 ]`)** 전원 확인 시 `STAGE_3_1` 진입.
 
-### 4.3 STAGE_2 — 돼지우리의 기근 (허기 속도 곡선 & 체크포인트 리셋)
-- **외형**: `prodigal_ragged`.
-- **허기(`hunger`) 및 속도 곡선 (`phase === 'PLAYING'`)**:
-  - `ROLE_INTRO` 종료 후 `hunger`(`100` 시작)가 초당 **`5.5`**씩 감소합니다 (`hunger = Math.max(0, hunger - 5.5 * dt)`).
-  - 이동 속도 배율: **`speedMultiplier = 0.38 + 0.62 * (hunger / 100)`** (`hunger = 100` → `1.00x`, `hunger = 0` → `0.38x`).
-  - `hunger === 0` 상태가 `1.5초`(`STARVATION_GRACE_SEC`) 지속되면 기아 탈진으로 체크포인트 리셋이 발동합니다.
-- **쥐엄나무 열매 (`carob_pod`)**: 충돌 시 **`hunger = Math.min(100, hunger + 28)`** 회복 후 비활성화되며, `8.0초` 뒤 재생성됩니다.
-- **돼지(`pig`)·빚쟁이(`creditor`) 충돌 및 체크포인트 복귀**:
-  - `prodigal.y <= midCheckpoint.y` 통과 시 활성 체크포인트가 `midCheckpoint`로 갱신됩니다.
-  - `pig` 또는 `creditor` 충돌(또는 기아 탈진) 시 활성 체크포인트로 즉시 이동하며 `1.0초` 무적과 함께 `hunger = Math.max(hunger, 60)`이 보장됩니다.
-- **클리어**: `prodigal.y <= goalY` (`96`) 도달 시 `STAGE_3`로 전환됩니다.
+### 4.4 STAGE 3 (`STAGE_3_1`, `STAGE_3_2`) — 강풍 `62 px/s`, 선인장·붕괴 발판 & 4종 향수 신기루
+- 5초 주기 모래폭풍(`62 px/s`, 바위 그늘 `0.2x`), `cactus`(`36px` 넉백), `crumble_tile`(`0.65s` 진동 → `3.5s` 구멍), `dust_devil` 매복, 4종 향수 신기루(`mirage_room`, `mirage_food`, `mirage_smile`, `mirage_house`) 배치 → `STAGE_3_2` 회개의 마루에서 풍압 정지(`REPENTANCE_PROMPT`) + **`[ 하늘과 아버지께로 돌아가기 ]` (`stage3_repent`)** 완료 시 `STAGE_4_1` 진입.
 
-### 4.4 STAGE_3 — 광야의 모래폭풍과 신기루 (5초 풍향 전환 & 북단 풍압 잠금 회개)
-- **외형**: `prodigal_ragged`.
-- **5초 주기 전방향 모래폭풍 (`1.2s` 사전 경고)**:
-  - `phase === 'PLAYING'` 동안 `5.0초` 주기로 `WIND_VECTORS_8`에서 풍향이 전환됩니다. (단위 테스트 재현성을 위해 `GameSim` 생성자는 선택적 `windSeed` / 결정론적 인덱스 시퀀스를 지원합니다.)
-  - 전환 **`1.2초` 전**(`cycleElapsed >= 3.8s`)부터 스냅샷의 `stats.windWarnDir`와 `stats.windWarnSec`이 채워져 HUD에 다음 풍향 경고가 점멸합니다.
-  - 매 틱 `windDir * 38 px/s`의 외력이 가해지며 지형 충돌(`collision === 1`)을 준수합니다.
-- **사라지는 신기루 집 (`mirage_house`)**:
-  - 플레이어와의 중심 거리가 `36px` 이하가 되면 해당 `mirage_house`가 `dissolving` 후 비활성화되고, `1.2초`간 이동 속도가 `0.70x`로 감속되며 탄식 말풍선이 출력됩니다.
-- **북단 동시 회개 구역 풍압 잠금 (`phase === 'REPENTANCE_PROMPT'`)**:
-  - 플레이어가 `prodigal.y <= 112`(`REPENTANCE_ZONE_Y`)에 진입하는 즉시 **`phase = 'REPENTANCE_PROMPT'`** 로 전환됩니다.
-  - **중요 소프트락 방지 규칙**: `REPENTANCE_PROMPT` 진입 즉시 **모래폭풍 외력(`windPush`)이 `0`으로 정지**되고 `prodigal.y = Math.min(prodigal.y, 112)`로 위치가 고정되어, 플레이어들이 방향키에서 엄지를 떼어 확인 버튼을 누르는 동안 남풍에 밀려 프롬프트가 깜빡이거나 해제되는 현상을 원천 차단합니다.
-  - 전 연결 플레이어가 `sync_confirm` (`promptId: 'stage3_repent'`, `[ 하늘과 아버지께로 돌아가기 ]`)을 완료하면 `STAGE_4`로 진입합니다.
-
-### 4.5 STAGE_4 — 집으로 가는 길: 정죄의 그림자와 아버지의 품
-- **외형**: `prodigal_ragged` → 회복 컷신에서 **`prodigal_restored`**.
-- **구간별 진행**:
-  1. **남단 초입 (`y > 640`)**: 성긴 `accuser_shadow` 순찰. 접촉 시 남쪽으로 `+28px` 넉백(벽 충돌 준수) + `0.35s` 경직 + 정죄 말풍선 출력.
-  2. **중단 밀집로 (`272 < y <= 640`)**: 촘촘한 좌우·원형(`orbit`) 그림자 순찰 (`midCheckpoint` 통과 시 체크포인트 저장).
-  3. **북단 회피 불가 포위 스턴 (`y <= 224` → `phase = 'ENCIRCLEMENT_STUN'`)**:
-     - `prodigal.y <= 224` 도달 즉시 사방에 `10개`의 `accuser_shadow`가 원형 포위망을 형성하며 `prodigal.stunned = true`가 되어 `2.2초`간 이동이 완전히 봉쇄됩니다.
-  4. **맨발의 아버지 질주 및 은혜의 파동 (`phase = 'FATHER_RESCUE'`)**:
-     - `2.2초` 경과 즉시 북단 대문(`x = 160, y = 88`)에서 맨발의 `father` 엔티티가 스폰되어 `148 px/s` 속도로 탕자에게 달려 내려옵니다.
-     - 아버지가 탕자에게 닿는 즉시 황금빛 `shockwave` 반경 `r`이 `0`에서 `260px`까지 빠르게 퍼져 나가며 반경 내 모든 `accuser_shadow`를 영구 소멸시킵니다.
-  5. **회복 컷신 (`phase = 'RESTORATION_CUTSCENE'`, `3.2초`)**:
-     - 탕자 스프라이트가 `prodigal_restored`로 교체되고 아버지의 회복 선언 대사가 출력된 뒤 대문 안 잔칫상(`banquet_table`) 앞으로 함께 걸어 들어가며 `EPILOGUE`로 전환됩니다.
-
-### 4.6 EPILOGUE & COMPLETE
-- **EPILOGUE**: 4컷 만화(`epilogue_1..4.png`, `promptId: 'epilogue_cut_0'..'epilogue_cut_3'`) 감상 후 마지막 확인(`promptId: 'epilogue_complete'`, `[ 공동체 나눔 카드로 이동 ]`) 시 `COMPLETE` 단계 및 `roomState = 'COMPLETE'`로 전환되며 `game_complete` 메시지가 전송됩니다.
+### 4.5 STAGE 4 (`STAGE_4_1`, `STAGE_4_2`) — 무리셋 `64px` 넉백, 40그림자 군집 & `12.0s` 회복
+- 체크포인트 리셋 `0회`. `accuser_shadow`(`tagIdx: 0..7` 보유, `155px` 내 `56 px/s` 추격) 접촉 시 `64px` 슬라이드 넉백(`<= 4px` 서브스텝 충돌 클램핑).
+- **Stage 4-2 클라이맥스**: Wave 1(`10개` 링) + Wave 2~3(`30개` 우글우글 군집 = 총 `40개` 그림자, `3.2s`) → 절망 홀드(`2.6s`) → 대문 빛 폭발 + 맨발 아버지 질주(`3.0s`) → 포옹 임팩트 프리즈(`0.4s`) + **3중 황금 파동(`3.7s`, 40개 그림자 전원 빛 입자 승화)** → **회복 컷신(`4.0s × 3줄 = 12.0s`)** → `EPILOGUE`.
 
 ---
 
-## 5. WebSocket 실시간 프로토콜 및 재접속 하이드레이션 (`shared/protocol.mjs`)
+## 5. WebSocket 프로토콜, 재접속 하이드레이션 & 한글 조사 명세 (`shared/protocol.mjs`)
 
-### 5.1 클라이언트 → 서버 (`C2S`) 메시지 계약
+### 5.1 업데이트된 `comic_state`, `stage_init`, `state_snapshot` 스키마
+1. **`comic_state` (`S2C` — `promptId: string | null` 허용)**:
+   ```json
+   {
+     "type": "comic_state",
+     "sequence": "PROLOGUE",
+     "cutIndex": 2,
+     "phase": "PROLOGUE_DEPOSIT_SHOWCASE",
+     "promptId": null,
+     "promptActive": false,
+     "wealth": 100000000,
+     "confirmedSlots": [],
+     "requiredCount": 3
+   }
+   ```
+   - 일반 만화 컷 및 `prologue_accept`/`epilogue_complete`에서는 `promptId`가 유효한 `PROMPT_IDS` 문자열이고 `promptActive: true`이며, `PROLOGUE_DEPOSIT_SHOWCASE`(`2.8s`) 동안에는 `promptId: null, promptActive: false`가 전송되어 `validateServerMessage`가 이를 정상 허용합니다.
+2. **`stage_init` (`S2C` — `NARRATIVE_SCRIPT.md` §2 단일 진실 공급원 브리핑 포함)**:
+   - `{ stage, phase, stageTitle, mapId, briefing: { objective, warning, promptId }, assignedDirsBySlot, effectiveDirsBySlot, confirmedSlots, requiredCount, initialStats }`
+3. **`state_snapshot` (`S2C` — `tagIdx` 1바이트 경량화)**:
+   - `prodigal`: `{ x, y, z?, vx, vy, facing, anim, spriteKey, invuln, stunned }`
+   - `waypoint`: `{ x, y, kind: 'switch' | 'checkpoint' | 'goal' } | null`
+   - `entities`: `[{ id, type, x, y, facing?, anim?, state?, tagIdx? }]` (`tagIdx`는 `0..7` 정수 인덱스; 문자열 미전송!)
+   - `shockwaves`: `[{ x, y, r }]`
+   - `climaxBeat`: `0 | 1 | 2 | 3 | 4`
+4. **전 서브페이즈 재접속 하이드레이션 보장**:
+   - 중도 재접속(`reconnectToken`) 시 서버는 현재 `stage`와 `phase`에 맞춰 빠짐없이 복원합니다:
+     - `PROLOGUE` (`PROLOGUE_DEPOSIT_SHOWCASE` 포함) / `EPILOGUE`: 최신 `comic_state` 전송 (`PROLOGUE_DEPOSIT_SHOWCASE` 중이면 남은 시간 동안 코인 연출 동기화).
+     - `STAGE_1_1..STAGE_4_2`: 최신 `stage_init` + 최신 `state_snapshot` + 활성 프롬프트(`STAGE_BRIEFING`이면 브리핑 동의 상태, `STAGE2_MIRAGE_CLIMAX` / `REPENTANCE_PROMPT`이면 최신 `lastPromptNarrative`) 즉시 전송.
+     - `COMPLETE`: `game_complete` 즉시 전송.
 
-| `type` | 페이로드 스키마 | 설명 |
-| :--- | :--- | :--- |
-| `create_room` | `{ nickname: string, solo?: boolean, debugStage?: string, windSeed?: number }` | 새 방 생성 (`roomState: 'LOBBY'`). `solo: true`면 1P 모드; `debugStage` 지정 시 시작 스테이지 오버라이드 |
-| `join_room` | `{ roomCode: string, nickname: string, reconnectToken?: string }` | 대기실 입장 또는 진행 중/완료 방 재접속 (`reconnectToken` 일치 시 `ALREADY_STARTED` 예외 허용) |
-| `leave_room` | `{}` | 명시적 방 퇴장 (`[ 새 방으로 다시 플레이 ]` 클릭 시 호출 후 클라이언트 `sessionStorage` 토큰 삭제) |
-| `start_game` | `{ debugStage?: string, windSeed?: number }` | 방장(`hostSlot`)이 게임 시작 요청 (`solo`는 1인, 협동은 2~4인; QA용 `debugStage`·`windSeed` 지원) |
-| `input_state` | `{ seq: number, dirs: { UP?: boolean, DOWN?: boolean, LEFT?: boolean, RIGHT?: boolean } }` | 멀티터치/키 입력 상태 전송 (서버는 `getEffectiveDirections`로 허용된 방향만 반영) |
-| `sync_confirm` | `{ promptId: string }` | `PROMPT_IDS`에 정의된 협동 확인/컷 넘김 동의 |
-| `ping` | `{ clientTs: number }` | 5초 주기 하트비트 |
+### 5.2 정교한 한글 주격 조사 순수 함수 (`withSubjectParticle(name)`)
+존칭(`'방장님'`), 3음절 이상 이름(`'다니엘'`, `'순례자'`), 영문 닉네임에서도 어색함 없는 한국어를 생성합니다:
+```javascript
+export function withSubjectParticle(rawName) {
+  const name = String(rawName || '방장').trim() || '방장';
+  const lastChar = name[name.length - 1];
+  const code = lastChar.charCodeAt(0);
 
-### 5.2 서버 → 클라이언트 (`S2C`) 메시지 계약
+  // 1) 한글 완성형 음절 (가..힣)
+  if (code >= 0xac00 && code <= 0xd7a3) {
+    const hasBatchim = (code - 0xac00) % 28 !== 0;
+    if (!hasBatchim) return `${name}가`;
+    // 2음절 일반 이름('요한', '민준' 등, 단 '님'으로 끝나는 호칭 제외)만 친근한 '이가' 부착
+    const hangulLen = [...name].length;
+    if (hangulLen === 2 && lastChar !== '님') {
+      return `${name}이가`;
+    }
+    return `${name}이`; // '방장님이', '다니엘이', '순례자이'->받침없음은 위에서 '순례자가', 1음절 '찬이'
+  }
 
-| `type` | 페이로드 스키마 | 설명 |
-| :--- | :--- | :--- |
-| `room_joined` | `{ roomCode, roomState, playerId, slotIndex, hostSlot, reconnectToken, solo, stage, players }` | 입장/재접속 완료 응답 (`roomState: 'LOBBY' \| 'PLAYING' \| 'COMPLETE'`) |
-| `room_roster` | `{ roomCode, roomState, hostSlot, solo, stage, players: [{ slotIndex, nickname, connected, assignedDirs, effectiveDirs }] }` | 참가자 입퇴장, 연결 끊김/복귀, 방장 승계, 방향 위임 변경 시 전체 브로드캐스트 |
-| `stage_init` | `{ stage, phase, stageTitle, mapId, assignedDirsBySlot, effectiveDirsBySlot, initialStats }` | `STAGE_1..4` 진입 시(및 중도 재접속 클라이언트에게 개별 전송) 맵 및 역할 초기화 |
-| `state_snapshot` | `{ tick, stage, phase, prodigal: { x, y, vx, vy, facing, anim, spriteKey, invuln, stunned }, activeDirs, stats: { wealth?, temptationHits?, hunger?, speedMul?, windDir?, windWarnDir?, windWarnSec? }, entities: [{ id, type, x, y, facing?, state? }], shockwave?: { x, y, r } }` | `STAGE_1..4` 진행 중 **20Hz(`50ms`)** 브로드캐스트 (`phase`는 `SIM_PHASES` 값 중 하나) |
-| `narrative_event` | `{ eventKey, speaker, text, durationMs, promptId?, confirmedSlots?: number[], requiredCount?: number }` | 말풍선, 강제 파산 알림, `stage3_repent` 프롬프트 및 실시간 동의 현황 |
-| `comic_state` | `{ sequence: 'PROLOGUE' \| 'EPILOGUE', cutIndex: 0\|1\|2\|3, promptId, promptActive: boolean, confirmedSlots: number[], requiredCount: number }` | 프롤로그/에필로그 만화 컷 및 버튼 동의 현황 |
-| `game_complete` | `{ summary: { roomCode, durationSec, totalTemptations, carobsEaten, shadowHits, playerNicknames } }` | `COMPLETE` 화면 및 공동체 나눔 카드 데이터 |
-| `error` | `{ code: 'ROOM_NOT_FOUND' \| 'ROOM_FULL' \| 'ALREADY_STARTED' \| 'NOT_HOST' \| 'MIN_PLAYERS' \| 'RATE_LIMITED' \| 'INVALID_PAYLOAD', message: string }` | 한국어 안내 메시지 포함 에러 |
-| `pong` | `{ clientTs: number, serverTs: number }` | 하트비트 응답 |
-
-### 5.3 중도 재접속 하이드레이션, 방장 승계, 퇴장 규칙
-1. **`ALREADY_STARTED` 판정과 재접속 하이드레이션**:
-   - `roomState !== 'LOBBY'`인 방에 유효한 `reconnectToken` **없이** 신규 참가자가 `join_room`을 보내면 `error: { code: 'ALREADY_STARTED' }`로 거절합니다.
-   - 반면 기존 슬롯의 `reconnectToken`과 일치하는 `join_room`은 언제든 수락하며, 해당 소켓에 즉시 순서대로 상태를 하이드레이션합니다:
-     - 공통: `room_joined` → 전체 `room_roster` 브로드캐스트
-     - 현재 `stage`가 `PROLOGUE` / `EPILOGUE`인 경우: 현재 `comic_state` 즉시 전송
-     - 현재 `stage`가 `STAGE_1..STAGE_4`인 경우: 현재 `stage_init` + 최신 `state_snapshot` + 활성 프롬프트(`REPENTANCE_PROMPT` 등)가 있으면 해당 `narrative_event` 즉시 전송
-     - 현재 `stage`가 `COMPLETE`인 경우: `game_complete` 즉시 전송
-2. **자동 방장 승계 (`hostSlot` Migration)**:
-   - 현재 `hostSlot` 플레이어의 연결이 끊기면(`connected = false`), 서버는 즉시 연결 중인 슬롯 중 가장 작은 `slotIndex`(`Math.min(...connectedSlots)`)로 `hostSlot`을 자동 승계하고 `room_roster`를 브로드캐스트하여 로비 시작이나 컷 진행이 막히지 않게 합니다.
-3. **명시적 방 나가기 (`leave_room`)**:
-   - `COMPLETE` 화면에서 `[ 새 방으로 다시 플레이 ]` 또는 `[ 1인 프리뷰로 다시 보기 ]`를 누르면 클라이언트는 `leave_room` 전송 후 `sessionStorage.removeItem(...)`을 수행하여 이전 방으로 자동 재접속되는 현상을 방지합니다.
-
----
-
-## 6. 모바일 실브라우저(`100dvh`) 세로 화면 UX 및 멀티터치 명세
-
-모바일 Safari, Chrome, 카카오톡 인앱 브라우저 등 주소창/하단 툴바가 차지하는 실제 가용 뷰포트(`360x660` ~ `390x844` CSS px)에서도 **세로 스크롤이나 잘림(`clipping`)이 절대 발생하지 않도록** `100dvh` 기반 탄력적 플렉스 레이아웃을 적용합니다.
-
-### 6.1 `100dvh` 무스크롤 반응형 레이아웃 규칙
-- 최상위 컨테이너 `#app`:
-  ```css
-  height: 100dvh;
-  max-height: 100dvh;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  ```
-- **영역별 탄력 높이 배분 (`360x660` 소형 인앱 뷰포트 ~ `390x844` 풀 뷰포트 모두 수용)**:
-  1. **상단 헤더 & 게이지 바** (`flex: 0 0 auto`, `clamp(52px, 8.5dvh, 76px)`): 방 코드, 스테이지명, 자산/허기/모래폭풍 사전 경고 표시.
-  2. **중앙 픽셀 캔버스 래퍼** (`flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center;`): 내부 `<canvas width="320" height="288">`가 `max-width: 100%; max-height: 100%; aspect-ratio: 10 / 9; image-rendering: pixelated;`로 비율 손실 및 깨짐 없이 자동 스케일링됩니다.
-  3. **내러티브 말풍선 스트립** (`flex: 0 0 auto`, `clamp(40px, 6.5dvh, 54px)`): 캔버스를 가리지 않는 고정 대사 창.
-  4. **하단 컨트롤러 & 협동 프롬프트 독(Dock)** (`flex: 0 0 auto`, `clamp(168px, 28dvh, 240px)`):
-     - 팀원 실시간 입력 나침반 LED `[▲][◀][▼][▶]` 표시줄 포함.
-     - 일반 주행 시: 인원/배정 키 수에 맞춘 대형 아케이드 방향 패드 (`1키: 최대 156x140px`, `2키: 좌우 분할 각 144x128px`, `4키 솔로: 십자 D-Pad`).
-     - **협동 확인 프롬프트 활성화 시 (`prologue_accept`, `stage3_repent`, 만화 다음 컷)**: 방향 패드와 겹치지 않도록 컨트롤러 독 전면에 고대비 협동 확인 패널이 전환 표시되며, 실시간 동의 인원 배지(예: **`[ 하늘과 아버지께로 돌아가기 (2 / 3명 준비됨) ]`**)와 슬롯별 체크 표시가 렌더링됩니다.
-
-### 6.2 `pointerId` 기반 멀티터치 입력 추적 (두 엄지 동시 입력 보장)
-- 1P 솔로 모드(대각선 이동) 및 2P/3P 2방향 담당 슬롯(`['LEFT', 'UP']`, `['UP', 'RIGHT']` 등), 그리고 위임받은 다중 키 슬롯에서 **두 엄지로 두 방향 버튼을 동시에 누르다 한쪽 엄지만 떼었을 때 다른 쪽 입력이 끊기지 않도록** `MouseEvent`/`TouchEvent` 혼용 대신 통합 `PointerEvent` 맵으로 구현합니다:
-  - `activePointers = new Map()` (`pointerId -> direction | null`) 유지.
-  - 각 버튼 또는 패드 컨테이너의 `pointerdown`, `pointermove`에서 해당 포인터 좌표의 `data-dir`을 판별해 `activePointers.set(e.pointerId, dir)` 갱신.
-  - `pointerup`, `pointercancel`, `lostpointercapture`에서는 **오직 해당 `e.pointerId`만 `activePointers.delete(e.pointerId)`** 수행 후, 남아 있는 모든 활성 포인터들의 방향 합집합으로 `{ UP, DOWN, LEFT, RIGHT }` 상태를 재계산하여 변경 시에만 `input_state`를 송신합니다.
-  - `visibilitychange`(`document.hidden`) 및 `window.blur` 시에는 `activePointers.clear()` 후 전체 `false` 상태를 즉시 전송합니다.
+  // 2) 영문/숫자 폴백
+  const lower = lastChar.toLowerCase();
+  const isVowelOrSoft = 'aeiouyw2459'.includes(lower);
+  return `${name}${isVowelOrSoft ? '가' : '이'}`;
+}
+```
 
 ---
 
-## 7. 200인(60룸) 확장성 설계 및 QA 관측 훅 (Observability Hooks)
+## 6. 모바일 `100dvh` 인체공학 레이아웃 (`STAGE_BRIEFING`, 나침반, 엔딩 보호)
 
-### 7.1 고성능 단일 프로세스 서버 아키텍처
-1. **인메모리 정적 에셋 프리로드**: 기동 시 `public/` 에셋을 메모리에 캐싱(`ETag`, `Cache-Control: public, max-age=3600`)하여 200명 동시 QR 접속 시 디스크 I/O 병목을 원천 제거합니다.
-2. **단일 글로벌 30Hz 루프 & 룸당 1회 JSON 직렬화**:
-   - 단일 마스터 타이머가 활성 룸을 순회하며 시뮬레이션 틱 지연을 상시 계측(`tickDriftP99Ms`)합니다.
-   - `20Hz` 브로드캐스트 시 룸당 `JSON.stringify`를 **단 1회** 호출하고 `ws.bufferedAmount < 65536`인 열린 소켓들에 공유 문자열을 전송합니다 (`perMessageDeflate: false`).
-3. **룸 수명주기 및 보호 제한**: `MAX_ROOMS = 80`, 소켓당 초당 `60` 메시지 속도 제한, 미시작 대기실 `15분` 만료, 전원 이탈 방 `90초` 재접속 유예 후 회수, 완료 방 `5분` 후 회수.
-
-### 7.2 QA 자동화 및 부하 테스트 전용 관측 훅
-1. **서버 헬스 및 부하 지표 엔드포인트 (`GET /healthz`)**:
-   - `200 OK` (`application/json`)로 아래 실시간 지표를 반환하여 `scripts/load-test-200p.mjs`가 서버 건전성을 검증할 수 있게 합니다:
-     ```json
-     {
-       "ok": true,
-       "activeRooms": 60,
-       "connectedClients": 200,
-       "tickDriftP99Ms": 2.4,
-       "rssMB": 94.2,
-       "uptimeSec": 128
-     }
-     ```
-2. **클라이언트 읽기 전용 디버그 상태 (`window.__GAME_STATE__`)**:
-   - Playwright E2E 테스트 및 스크린샷 캡처 스크립트가 DOM 텍스트 파싱에 의존하지 않고 정확한 시점을 대기할 수 있도록 클라이언트 전역에 읽기 전용 스냅샷 객체를 매 프레임/이벤트마다 갱신합니다:
-     ```javascript
-     window.__GAME_STATE__ = {
-       roomCode, roomState, stage, phase,
-       slotIndex, hostSlot, assignedDirs, effectiveDirs,
-       prodigal, stats, activePromptId, confirmedSlots, requiredCount,
-       lastTick, connectedCount
-     };
-     ```
-3. **스테이지 점프 및 결정론적 시드 (`debugStage`, `windSeed`)**:
-   - 1P 솔로(`create_room`)뿐 아니라 2~4P 멀티탭 협동 방(`start_game`)에서도 `{ debugStage: 'STAGE_3', windSeed: 42 }`를 전달하면 즉시 해당 스테이지부터 시작하며, URL 쿼리(`?solo=1&debugStage=STAGE_4`)로 진입 시 원클릭 프리뷰가 가능하도록 지원합니다.
+1. **`STAGE_BRIEFING` 무스크롤 배치 (`360x660` ~ `390x844`)**:
+   - 브리핑 카드는 상단 `.canvas-bezel` 내부 중앙 오버레이로 깔끔하게 렌더링(`stageTitle`, `🎯 목표`, `⚠ 주의`, `🎮 내 담당 화살표`)하고, 하단 독(`#sync-prompt-panel`)에는 **`[ 목표 확인 · 출발하기 ]`** 대형 버튼과 실시간 `confirmedSlots` 체크 배지가 표시되어 소형 인앱 브라우저에서도 스크롤이나 겹침이 `0px`입니다.
+2. **엣지 웨이포인트 나침반 표시 규칙**:
+   - 오직 `phase === 'PLAYING'`이면서 현재 목표(`waypoint`)까지의 거리가 **`> 48px`** 일 때만 `.canvas-bezel` 안쪽 **`18px` 여백(inset)** 궤도 위에 표시합니다 (`STAGE_BRIEFING` 및 모든 클라이맥스 페이즈에서는 즉시 숨김 처리하여 말풍선/컷신과 절대 겹치지 않음).
+3. **별밤 미니멀 엔딩 더블탭 스킵 방지 및 QA 훅**:
+   - Epilogue Cut 4에서 `[ 엔딩으로 ]`를 연타하던 손가락이 `#screen-complete` 첫 프레임의 복귀 버튼을 잘못 누르지 않도록, `COMPLETE` 진입 후 **`LOGO_PURE_HOLD_SEC` (`2.8s`) + 문구 페이드인 (`1.0s`) = 총 `3.8s` 동안 `[ 타이틀로 돌아가기 ]` 버튼은 `disabled` 및 `pointer-events: none` (투명 숨김)** 상태로 보호한 뒤 활성화합니다.
+   - `window.__GAME_STATE__`에 `endingPhase: 'LOGO_HOLD' | 'CLOSING_LINES' | null` 및 `waypoint`를 노출하여 Playwright E2E 검증을 지원합니다.

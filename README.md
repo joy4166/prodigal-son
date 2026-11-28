@@ -108,13 +108,27 @@ npm.cmd run screenshots
 
 ### 플랫폼별 빠른 배포 설정
 
-#### A. Railway / Render (GitHub 연동 3분 배포)
+#### A. Cloudflare Tunnel (추천 — 완전 0원, 슬립 없음, 10초 즉시 배포)
+별도 클라우드 가입·카드 등록 없이 현재 PC/노트북에서 서버와 공개 HTTPS(`wss://`) 주소를 한 번에 띄웁니다. 수련회 현장 방송실/진행자 노트북으로 150~200명 동시접속을 가장 안정적으로 운영할 수 있습니다.
+
+```powershell
+# 1) 최초 1회 cloudflared 설치 (Windows)
+winget install --id Cloudflare.cloudflared --accept-source-agreements --accept-package-agreements
+
+# 2) 게임 서버 + Cloudflare 공개 터널 원클릭 동시 실행
+cd c:\Antigravity\Development\return-of-the-prodigal
+npm.cmd run tunnel
+```
+- 실행되면 터미널에 표시되는 `https://xxxx.trycloudflare.com` 주소를 방장·조원들에게 공유하면 됩니다. (방장이 해당 주소로 방을 만들면 대기실 **QR 코드도 공개 주소 기준으로 자동 생성**됩니다.)
+- 운영 중에는 실행 PC의 **절전 모드(슬립)를 해제**하고 터미널 창을 열어 두세요. 종료 시 `Ctrl + C`를 누르면 서버와 터널이 함께 안전하게 종료됩니다.
+
+#### B. Railway / Render (GitHub 연동 3분 배포)
 - **Build Command**: `npm install`
 - **Start Command**: `npm start`
 - **Health Check Path**: `/healthz`
 - **Instance Count**: `1` (512MB RAM 이상 플랜 권장, 수련회 시작 10분 전 미리 접속해 Cold Start 슬립 해제)
 
-#### B. Fly.io
+#### C. Fly.io
 ```bash
 fly launch --no-deploy
 # fly.toml 내 internal_port = 3000, min_machines_running = 1, max_machines_running = 1 확인

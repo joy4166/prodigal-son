@@ -1244,6 +1244,14 @@ function buildMapFromBlueprint(bp) {
     placements.push(p);
   }
 
+  // Re-enforce all permanent & timed gate chokes AFTER `bp.placements` so no side pocket/strip can ever nibble a gate pillar!
+  for (const gSpec of bp.gates || []) {
+    installNorthSouthGateChoke(layers, gSpec.seg[0], gSpec.seg[1], gSpec.gateId, 'gate_door');
+  }
+  for (const tgSpec of bp.timedGates || []) {
+    installNorthSouthGateChoke(layers, tgSpec.seg[0], tgSpec.seg[1], tgSpec.gateId, 'timed_gate');
+  }
+
   // 8) Subtle floor accents (12/13) & terrace landmarks (10/11) along solid wall rims
   for (let ty = 3; ty < MAP_H - 3; ty += 1) {
     for (let tx = 3; tx < MAP_W - 3; tx += 1) {
@@ -1806,7 +1814,7 @@ function buildAll8Blueprints() {
         ...placeWallCactusStrip(layers, 'cactus_w5', 3, 4, 'H', -1, 2, 3),
         ...placeWallCactusStrip(layers, 'cactus_w6', 4, 3, 'V', 1, 2, 3),
         ...placeWallCactusStrip(layers, 'cactus_w7', 4, 0, 'H', -1, -4, 3),
-        ...placeWallCactusStrip(layers, 'cactus_w8', 2, 2, 'V', -1, -2, 3),
+        ...placeWallCactusStrip(layers, 'cactus_w8', 2, 2, 'V', -1, 1, 3),
 
         // Narrowed 32px Rolling Sandstone Boulder chute + >=32px dry sandstone safety alcove!
         createBarrelRun(layers, {
@@ -1967,7 +1975,7 @@ function buildAll8Blueprints() {
         { x: goal.x, y: goal.y, kind: 'goal' },
       ],
       placements: (layers) => {
-        const lan1 = carveDeepSafetyAlcove(layers, 4, 1, 'V', 1, 3, 7);
+        const lan1 = carveDeepSafetyAlcove(layers, 4, 0, 'V', 1, 4, 7);
         const lan2 = carveDeepSafetyAlcove(layers, 1, 4, 'H', 1, 0, 7);
         const lan3 = carveDeepSafetyAlcove(layers, 0, 1, 'V', -1, 0, 7);
         const lan4 = carveDeepSafetyAlcove(layers, 1, 3, 'H', 1, 3, 7);
@@ -2399,7 +2407,16 @@ function verifyAndAnnotateMapBfs(map, gateMetaList, timedGateMetaList) {
   assertSpawnAndCheckpointSanctuary(map);
   assertMirageAndStationaryHazardsDodgeable(map);
 
-  // Closed-Gate Zero-Bypass Proof (for BOTH permanent `gate_door` AND `timed_gate`!)
+  // Verify every `memory_lantern`, `hay_shelter`, and `carob_pod` is 100% reachable from `spawn`!
+  for (const p of map.placements) {
+    if (p.type !== 'memory_lantern' && p.type !== 'hay_shelter' && p.type !== 'carob_pod') continue;
+    const reach = runTileGridBfs(map.layers.collision, map.spawn, { x: p.x, y: p.y }, [], true);
+    if (!reach) {
+      throw new Error(`${map.id}: ${p.id} (${p.type}) at (${p.x},${p.y}) is unreachable from spawn!`);
+    }
+  }
+
+  // Closed-Gate Zero-Bypass Proof (BOTH 2x2 AND strict 1x1 flood-fill for `gate_door` & `timed_gate`!)
   for (const gm of [...gateMetaList, ...timedGateMetaList]) {
     const sw = map.placements.find((p) => p.id === gm.switchId);
     if (!sw) throw new Error(`${map.id}: missing switch ${gm.switchId}`);
@@ -2414,14 +2431,10 @@ function verifyAndAnnotateMapBfs(map, gateMetaList, timedGateMetaList) {
       throw new Error(`${map.id}: switch ${gm.switchId} is unreachable while ${gm.id} is closed!`);
     }
 
-    const bypassToGoal = runTileGridBfs(
-      map.layers.collision,
-      map.spawn,
-      map.goal,
-      gm.chokeTiles
-    );
-    if (bypassToGoal !== null) {
-      throw new Error(`${map.id}: CLOSED-GATE BYPASS DETECTED! Goal is reachable without opening ${gm.id}!`);
+    const bypass2x2 = runTileGridBfs(map.layers.collision, map.spawn, map.goal, gm.chokeTiles, false);
+    const bypass1x1 = runTileGridBfs(map.layers.collision, map.spawn, map.goal, gm.chokeTiles, true);
+    if (bypass2x2 !== null || bypass1x1 !== null) {
+      throw new Error(`${map.id}: CLOSED-GATE BYPASS DETECTED (1x1 or 2x2)! Goal is reachable without opening ${gm.id}!`);
     }
   }
 

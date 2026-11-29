@@ -18,6 +18,7 @@ import {
   WIND_VECTORS_8,
   computeSplitPadAssignment,
   decodeDirsBitmask,
+  didRoleChangeForStage,
   getAssignedDirections,
   getStageRotationIndex,
 } from '/shared/constants.mjs';
@@ -60,47 +61,47 @@ function resolveSpeakerLabelKo(speaker, eventKey = '') {
 
 const PROMPT_UI_META = Object.freeze({
   [PROMPT_IDS.PROLOGUE_CUT_0]: {
-    button: '다음 장면 (1/4)',
+    button: '다음 (1/4)',
     hint: '조원 모두가 확인하면 다음 장면으로 넘어갑니다.',
   },
   [PROMPT_IDS.PROLOGUE_CUT_1]: {
-    button: '다음 장면 (2/4)',
+    button: '다음 (2/4)',
     hint: '조원 모두가 확인하면 다음 장면으로 넘어갑니다.',
   },
   [PROMPT_IDS.PROLOGUE_ACCEPT]: {
-    button: '아버지의 유산 두 손으로 받기',
+    button: '두 손으로 유산 받기',
     hint: '황금 주머니의 유산을 조원 모두가 두 손으로 함께 받습니다.',
   },
   [PROMPT_IDS.PROLOGUE_CUT_3]: {
-    button: '먼 나라로 출발하기',
+    button: '먼 나라로 출발!',
     hint: '유산 ₩ 100,000,000을 품고 먼 나라로 함께 출발합니다.',
   },
   [PROMPT_IDS.STAGE_BRIEFING_CONFIRM]: {
-    button: '목표 확인 · 출발하기',
-    hint: '내 담당 화살표와 스테이지 목표를 확인하고 함께 출발하세요!',
+    button: '출발하기!',
+    hint: '',
   },
   [PROMPT_IDS.STAGE2_REPENT]: {
-    button: '아버지께 잘못을 빌고 집으로 돌아가자',
+    button: '아버지께 돌아가 잘못을 빌자!',
     hint: '신기루가 흩어진 모래 언덕에서 함께 회개의 결단을 내립니다.',
   },
   [PROMPT_IDS.STAGE3_REPENT]: {
-    button: '하늘과 아버지께로 돌아가기',
+    button: '아버지께로 돌아가기!',
     hint: '모래폭풍이 멎은 회개의 마루에서 함께 고백을 드립니다.',
   },
   [PROMPT_IDS.EPILOGUE_CUT_0]: {
-    button: '다음 장면 (1/4)',
+    button: '다음 (1/4)',
     hint: '조원들과 함께 에필로그를 읽어 보세요.',
   },
   [PROMPT_IDS.EPILOGUE_CUT_1]: {
-    button: '다음 장면 (2/4)',
+    button: '다음 (2/4)',
     hint: '조원들과 함께 에필로그를 읽어 보세요.',
   },
   [PROMPT_IDS.EPILOGUE_CUT_2]: {
-    button: '다음 장면 (3/4)',
+    button: '다음 (3/4)',
     hint: '조원들과 함께 에필로그를 읽어 보세요.',
   },
   [PROMPT_IDS.EPILOGUE_COMPLETE]: {
-    button: '엔딩으로',
+    button: '엔딩 보기',
     hint: '여정의 마지막 별밤으로 함께 나아갑니다.',
   },
 });
@@ -125,6 +126,10 @@ const ENDING_STARS = Array.from({ length: 58 }, (_, i) => ({
 
 const state = {
   screen: 'entry',
+  entryMode: 'home',
+  hudGoalText: '함께 출발할까요?',
+  roleChangedThisStage: false,
+  stageRetries: 0,
   isDashboardMode: false,
   playerId: null,
   roomCode: null,
@@ -193,6 +198,12 @@ const el = {
   toast: document.getElementById('toast-banner'),
   screenLobby: document.getElementById('screen-lobby'),
   lobbyEntryPanel: document.getElementById('lobby-entry-panel'),
+  entryHomeHub: document.getElementById('entry-home-hub'),
+  btnModeCreate: document.getElementById('btn-mode-create'),
+  btnModeJoin: document.getElementById('btn-mode-join'),
+  entrySubHeader: document.getElementById('entry-sub-header'),
+  btnEntryBack: document.getElementById('btn-entry-back'),
+  entrySubTitle: document.getElementById('entry-sub-title'),
   lobbyWaitPanel: document.getElementById('lobby-wait-panel'),
   inviteCallout: document.getElementById('invite-callout'),
   inviteCalloutTitle: document.getElementById('invite-callout-title'),
@@ -219,6 +230,7 @@ const el = {
   hudRoomBadge: document.getElementById('hud-room-badge'),
   hudTeamBadge: document.getElementById('hud-team-badge'),
   hudStageTitle: document.getElementById('hud-stage-title'),
+  hudGoalBanner: document.getElementById('hud-goal-banner'),
   btnMuteToggle: document.getElementById('btn-mute-toggle'),
   btnGameLeave: document.getElementById('btn-game-leave'),
   hudPrimaryStat: document.getElementById('hud-primary-stat'),
@@ -235,10 +247,12 @@ const el = {
   bubbleSpeaker: document.getElementById('bubble-speaker'),
   bubbleText: document.getElementById('bubble-text'),
   stageBriefingOverlay: document.getElementById('stage-briefing-overlay'),
+  briefingRoleStatus: document.getElementById('briefing-role-status'),
   briefingStageTitle: document.getElementById('briefing-stage-title'),
   briefingObjective: document.getElementById('briefing-objective'),
   briefingWarning: document.getElementById('briefing-warning'),
   briefingMyArrows: document.getElementById('briefing-my-arrows'),
+  narrativeDock: document.getElementById('narrative-dock'),
   narrativeSpeaker: document.getElementById('narrative-speaker'),
   narrativeText: document.getElementById('narrative-text'),
   myRoleSummary: document.getElementById('my-role-summary'),
@@ -248,6 +262,7 @@ const el = {
   teammateInputStrip: document.getElementById('teammate-input-strip'),
   touchPadContainer: document.getElementById('touch-pad-container'),
   syncPromptPanel: document.getElementById('sync-prompt-panel'),
+  syncStatusRow: document.querySelector('#sync-prompt-panel .sync-status-row'),
   syncPromptHint: document.getElementById('sync-prompt-hint'),
   syncCountBadge: document.getElementById('sync-count-badge'),
   syncSlotChecks: document.getElementById('sync-slot-checks'),
@@ -391,8 +406,15 @@ function syncDebugState() {
   const summary = state.completionSummary;
 
   window.__GAME_STATE__ = {
-    // MASTER_PLAN.md v3.1 §6.3 required hooks
+    // MASTER_PLAN.md v4.0 required telemetry hooks
     screen: state.screen,
+    entryMode: state.entryMode,
+    hudGoalText: state.hudGoalText,
+    roleChangedThisStage: Boolean(
+      state.roleChangedThisStage || didRoleChangeForStage(state.stage, Math.max(1, state.players.length || 1))
+    ),
+    stageRetries: Number(state.stageRetries ?? state.stats?.stageRetries ?? 0),
+    footstepCount: Number(worldRenderer.lastFootstepCount || 0),
     roomCode: state.roomCode,
     teamName: state.teamName,
     slotIndex: state.slotIndex,
@@ -701,15 +723,17 @@ function renderWaitingLobby() {
     el.btnStartGame.hidden = false;
     el.btnStartGame.disabled = !readyToStart;
     el.btnStartGame.textContent = readyToStart
-      ? `여정 시작하기 (${connectedPlayers.length}인)`
-      : `최소 2명 필요 (현재 ${connectedPlayers.length}/2명)`;
+      ? `출발하기! (${connectedPlayers.length}인)`
+      : `친구 기다리는 중 (${connectedPlayers.length}/2명)`;
+    el.lobbyStatusHint.hidden = readyToStart;
     el.lobbyStatusHint.textContent = readyToStart
-      ? '조원이 준비되었습니다! 버튼을 눌러 함께 출발하세요.'
-      : '초대 코드 또는 QR로 조원 1명 이상이 더 입장하면 시작됩니다.';
+      ? ''
+      : '초대 코드나 QR로 친구 1명만 더 들어오면 시작!';
   } else {
     el.btnStartGame.hidden = true;
+    el.lobbyStatusHint.hidden = false;
     const hostPlayer = state.players.find((p) => p.slotIndex === state.hostSlot);
-    el.lobbyStatusHint.textContent = `방장(${hostPlayer?.nickname || 'P1'})이 여정을 시작하기를 기다리는 중…`;
+    el.lobbyStatusHint.textContent = `방장(${hostPlayer?.nickname || 'P1'}) 출발 대기 중…`;
   }
 }
 
@@ -725,17 +749,48 @@ function updateStageBriefingOverlay() {
   el.briefingObjective.textContent = brief.objective || fallbackBrief.objective;
   el.briefingWarning.textContent = brief.warning || fallbackBrief.warning;
 
+  if (el.briefingRoleStatus) {
+    const pCount = Math.max(1, state.players.length || 1);
+    const roleChanged = Boolean(didRoleChangeForStage(state.stage, pCount));
+    el.briefingRoleStatus.classList.remove('is-changed', 'is-kept');
+    if (state.stage === 'STAGE_1_1' || pCount <= 1) {
+      el.briefingRoleStatus.textContent = '이번 장 내 화살표';
+    } else if (roleChanged) {
+      el.briefingRoleStatus.textContent = '새 장 시작! 화살표가 바뀌었어요!';
+      el.briefingRoleStatus.classList.add('is-changed');
+    } else {
+      el.briefingRoleStatus.textContent = '화살표 그대로! 바로 이어갑니다!';
+      el.briefingRoleStatus.classList.add('is-kept');
+    }
+  }
+
   el.briefingMyArrows.innerHTML = '';
   if (state.effectiveDirs.length === 4) {
     const chip = document.createElement('span');
-    chip.className = 'briefing-arrow-chip';
-    chip.textContent = '▲ ▼ ◀ ▶ 4방향 전체';
+    chip.className = 'briefing-arrow-chip is-solo';
+    for (const dir of DIRS) {
+      const sprite = document.createElement('span');
+      sprite.className = 'briefing-arrow-sprite';
+      sprite.dataset.dir = dir;
+      sprite.setAttribute('aria-hidden', 'true');
+      chip.appendChild(sprite);
+    }
+    const label = document.createElement('span');
+    label.textContent = '4방향 전체';
+    chip.appendChild(label);
     el.briefingMyArrows.appendChild(chip);
   } else {
     for (const dir of state.effectiveDirs) {
       const chip = document.createElement('span');
       chip.className = 'briefing-arrow-chip';
-      chip.textContent = `${DIR_META[dir].arrow} ${DIR_META[dir].ko}`;
+      const sprite = document.createElement('span');
+      sprite.className = 'briefing-arrow-sprite';
+      sprite.dataset.dir = dir;
+      sprite.setAttribute('aria-hidden', 'true');
+      chip.appendChild(sprite);
+      const label = document.createElement('span');
+      label.textContent = DIR_META[dir].ko;
+      chip.appendChild(label);
       el.briefingMyArrows.appendChild(chip);
     }
   }
@@ -880,13 +935,69 @@ function computeDistanceProgressPct() {
   return Math.max(5, Math.min(100, Math.round((1 - remDist / (maxDist * 1.15)) * 100)));
 }
 
+function computeHudGoalText() {
+  const isArcade = ARCADE_STAGES.includes(state.stage);
+  if (!isArcade) {
+    return state.stage === 'PROLOGUE' ? '이야기를 읽고 함께 진행!' : '마지막 이야기를 읽어보세요!';
+  }
+  if (state.phase === 'STAGE_BRIEFING') {
+    return '내 화살표를 확인하고 출발!';
+  }
+  if (state.phase !== 'PLAYING') {
+    return '이야기 장면을 함께 보세요!';
+  }
+  if ((state.prodigal?.guiltKneelMs || 0) > 0) {
+    return '화살표를 연타해 일어나세요!';
+  }
+  if (state.waypoint?.kind === 'switch') {
+    return '노란 발판 밟아 문을 여세요!';
+  }
+  if (state.stage.startsWith('STAGE_2') && (state.stats?.hunger ?? 100) <= 55) {
+    return '길 위 열매를 먹으며 가세요!';
+  }
+  if (state.stage.startsWith('STAGE_4') && (state.stats?.guilt ?? 0) >= 50) {
+    return '등불을 밝혀 어둠을 씻으세요!';
+  }
+  if (state.stage.startsWith('STAGE_3') && state.stats?.windWarnDir) {
+    return '바람 바뀜! 가시를 피하세요!';
+  }
+  if (state.stage === 'STAGE_1_2' && state.waypoint?.kind === 'goal') {
+    return '북쪽 황금 왕좌로 나아가세요!';
+  }
+  if (state.stage === 'STAGE_2_2' && state.waypoint?.kind === 'goal') {
+    return '언덕 위 집으로 올라가세요!';
+  }
+  if (state.stage === 'STAGE_3_2' && state.waypoint?.kind === 'goal') {
+    return '회개의 언덕 위로 올라가세요!';
+  }
+  if (state.stage === 'STAGE_4_2' && state.waypoint?.kind === 'goal') {
+    return '아버지의 집 대문으로 가세요!';
+  }
+  return '황금 발자국을 따라가세요!';
+}
+
 function updateTopHud(nowMs = performance.now()) {
+  const isArcade = ARCADE_STAGES.includes(state.stage);
+  if (el.narrativeDock) {
+    el.narrativeDock.hidden = isArcade;
+  }
+  if (el.screenGame) {
+    el.screenGame.classList.toggle('is-arcade-focus', isArcade);
+  }
+
   el.hudRoomBadge.textContent = state.roomCode || '----';
   if (el.hudTeamBadge) {
     el.hudTeamBadge.textContent = state.teamName || '순례자 팀';
   }
   const meta = STAGE_META[state.stage] || STAGE_META.PROLOGUE;
-  el.hudStageTitle.textContent = meta.title;
+  el.hudStageTitle.textContent = isArcade
+    ? `${state.stage.replace('STAGE_', '').replace('_', '-')}장`
+    : meta.title;
+
+  state.hudGoalText = computeHudGoalText();
+  if (el.hudGoalBanner) {
+    el.hudGoalBanner.textContent = state.hudGoalText;
+  }
 
   el.hudMeterFill.classList.remove('is-danger', 'is-olive', 'is-violet');
   el.hudSecondaryStat.classList.remove('is-warn');
@@ -1005,8 +1116,11 @@ function renderSyncPromptDock() {
     el.touchPadContainer.hidden = true;
     el.syncPromptPanel.hidden = false;
     el.syncPromptPanel.classList.add('is-showcase-hold');
+    if (el.syncStatusRow) el.syncStatusRow.hidden = false;
+    el.syncPromptHint.hidden = false;
     el.syncPromptHint.textContent = '[유산 수령] 아버지의 유산 ₩ 100,000,000 수령 중…';
     el.syncCountBadge.hidden = true;
+    el.syncSlotChecks.hidden = true;
     el.syncSlotChecks.innerHTML = '';
     el.btnSyncConfirm.hidden = true;
     return;
@@ -1039,9 +1153,13 @@ function renderSyncPromptDock() {
   const confirmedCount = state.confirmedSlots.length;
   const iConfirmed = state.confirmedSlots.includes(state.slotIndex);
 
+  const isBriefingConfirm = state.activePromptId === PROMPT_IDS.STAGE_BRIEFING_CONFIRM;
+  if (el.syncStatusRow) el.syncStatusRow.hidden = isBriefingConfirm;
+  el.syncPromptHint.hidden = isBriefingConfirm;
   el.syncPromptHint.textContent = meta.hint;
   el.syncCountBadge.textContent = `${confirmedCount} / ${state.requiredCount}명 준비됨`;
 
+  el.syncSlotChecks.hidden = isBriefingConfirm && Boolean(state.solo);
   el.syncSlotChecks.innerHTML = '';
   for (const p of state.players) {
     if (!p.connected) continue;
@@ -1054,7 +1172,7 @@ function renderSyncPromptDock() {
 
   el.btnSyncConfirm.classList.toggle('is-confirmed', iConfirmed);
   el.btnSyncConfirm.textContent = iConfirmed
-    ? `[준비 완료] (${confirmedCount}/${state.requiredCount}) — 조원 대기 중`
+    ? `준비 완료! 친구 대기 중 (${confirmedCount}/${state.requiredCount})`
     : meta.button;
 }
 
@@ -1065,13 +1183,7 @@ function setNarrativeAndBubble(speaker, text, durationMs = 0, worldAnchor = null
   el.narrativeText.textContent = text;
   state.narrativeHoldUntilMs = durationMs > 0 ? performance.now() + durationMs : 0;
 
-  if (
-    ARCADE_STAGES.includes(state.stage) &&
-    state.phase !== 'ENCIRCLEMENT_STUN' &&
-    state.phase !== 'FATHER_RESCUE' &&
-    speaker !== 'SYSTEM' &&
-    speaker !== 'NARRATOR'
-  ) {
+  if (ARCADE_STAGES.includes(state.stage) && speaker !== 'SYSTEM') {
     // Keep PLAYING barks brisk (<= 2100ms) so map hazards stay unobstructed; climax cutscenes keep full duration
     const rawTtl = durationMs > 0 ? durationMs : 3000;
     const ttl = state.phase === 'PLAYING' ? Math.min(rawTtl, 2100) : rawTtl;
@@ -1180,23 +1292,28 @@ function updateWorldPopupsDom() {
 
 function updateWorldBubblePosition(nowMs) {
   const b = state.activeBubble;
-  // On TABLET_LANDSCAPE during PLAYING, #narrative-dock sits directly beside the canvas in the right column,
-  // so suppress duplicate in-world speech bubble to keep switches, gates & vision cones 100% unobstructed!
-  const suppressLandscapePlayingEcho =
-    state.phase === 'PLAYING' && detectLayoutTier(state.isDashboardMode) === 'TABLET_LANDSCAPE';
 
   if (
     !b ||
     nowMs > b.expiresAtMs ||
-    suppressLandscapePlayingEcho ||
     !ARCADE_STAGES.includes(state.stage) ||
-    state.phase === 'STAGE_BRIEFING' ||
-    state.phase === 'ENCIRCLEMENT_STUN' ||
-    state.phase === 'FATHER_RESCUE'
+    state.phase === 'STAGE_BRIEFING'
   ) {
     el.worldBubble.hidden = true;
+    el.worldBubble.classList.remove('is-climax-docked');
     return;
   }
+
+  el.worldBubble.hidden = false;
+
+  if (state.phase !== 'PLAYING') {
+    el.worldBubble.classList.add('is-climax-docked');
+    el.worldBubble.style.left = '';
+    el.worldBubble.style.top = '';
+    return;
+  }
+
+  el.worldBubble.classList.remove('is-climax-docked');
 
   let wx = b.worldX;
   let wy = b.worldY;
@@ -1212,7 +1329,6 @@ function updateWorldBubblePosition(nowMs) {
     }
   }
 
-  el.worldBubble.hidden = false;
   const bezelW = el.canvasBezel.clientWidth;
   const bezelH = el.canvasBezel.clientHeight;
   if (bezelW <= 0 || bezelH <= 0) return;
@@ -1223,20 +1339,17 @@ function updateWorldBubblePosition(nowMs) {
   let left;
   let top;
 
+  const leadDir = worldRenderer.lastLeadFootstepDir || 'DOWN';
   const placeBelowProdigal =
-    (b.speaker === 'PRODIGAL' && state.phase === 'PLAYING') ||
-    state.phase === 'BANKRUPTCY_CLIMAX' ||
-    state.phase === 'STAGE2_MIRAGE_CLIMAX' ||
-    state.phase === 'RESTORATION_CUTSCENE';
+    (b.speaker === 'PRODIGAL' || b.worldX === null || b.worldY === null) && leadDir === 'UP';
 
   if (placeBelowProdigal) {
     const prodPos = worldRenderer.getSmoothProdigalPos(state.prodigal);
-    const liftZ = Math.max(0, state.prodigal.z || 0);
-    const offsetDown = state.phase === 'PLAYING' ? 16 : 12;
-    const below = worldRenderer.projectToNormalizedScreen(prodPos.x, prodPos.y + offsetDown);
+    const below = worldRenderer.projectToNormalizedScreen(prodPos.x, prodPos.y + 18);
     left = Math.round(below.nx * bezelW - bW / 2);
     top = Math.round(below.ny * bezelH + 6);
     if (top + bH > bezelH - 6) {
+      const liftZ = Math.max(0, state.prodigal.z || 0);
       const above = worldRenderer.projectToNormalizedScreen(wx, wy - liftZ - 38);
       top = Math.round(above.ny * bezelH - bH - 6);
     }
@@ -1245,7 +1358,7 @@ function updateWorldBubblePosition(nowMs) {
     left = Math.round(above.nx * bezelW - bW / 2);
     top = Math.round(above.ny * bezelH - bH - 6);
     if (top < 6) {
-      const below = worldRenderer.projectToNormalizedScreen(wx, wy + 8);
+      const below = worldRenderer.projectToNormalizedScreen(wx, wy + 14);
       top = Math.round(below.ny * bezelH + 4);
     }
   }
@@ -1448,7 +1561,7 @@ net.on(S2C_TYPES.STAGE_INIT, (msg) => {
   if (msg.phase === 'STAGE_BRIEFING') {
     el.narrativeSpeaker.textContent = '안내';
     el.narrativeText.textContent =
-      '장마다 무작위로 담당 방향이 바뀝니다! 모든 조원이 [목표 확인 · 출발하기]를 누르면 시작합니다.';
+      '새 장의 화살표를 확인하고 [출발하기!]를 누르면 시작합니다.';
   } else if (performance.now() >= state.narrativeHoldUntilMs) {
     setNarrativeAndBubble('SYSTEM', (STAGE_META[msg.stage]?.subtitle || '').replace(/\n/g, ' '), 0, null);
   }
@@ -1480,6 +1593,10 @@ net.on(S2C_TYPES.STATE_SNAPSHOT, (msg) => {
   state.shockwaves = msg.shockwaves || (msg.shockwave ? [msg.shockwave] : []);
   state.shockwave = msg.shockwave || state.shockwaves[0] || null;
   state.climaxBeat = msg.climaxBeat || 0;
+  state.stageRetries = Number(msg.stageRetries ?? msg.stats?.stageRetries ?? 0);
+  state.roleChangedThisStage = Boolean(
+    msg.roleChangedThisStage ?? didRoleChangeForStage(msg.stage, Math.max(1, state.players.length || 1))
+  );
 
   const isNowKneeling = (state.prodigal?.guiltKneelMs || 0) > 0;
   if (wasKneeling !== isNowKneeling) {
@@ -1610,26 +1727,58 @@ net.on(S2C_TYPES.ERROR, (msg) => {
 // UI Controls & Boot
 // ============================================================================
 
-function configureInviteEntryUi(inviteCode) {
-  const hasInvite = inviteCode && inviteCode.length === 4;
-  el.lobbyEntryPanel.classList.toggle('is-invite-mode', Boolean(hasInvite));
-  el.inviteCallout.hidden = !hasInvite;
-
-  if (hasInvite) {
-    el.inviteCalloutTitle.textContent = `초대받은 방 [${inviteCode}] 참가`;
-    el.btnJoinRoom.classList.remove('btn-crimson');
-    el.btnJoinRoom.classList.add('btn-gold');
-    el.btnJoinRoom.textContent = `방 [${inviteCode}] 참가`;
-    el.btnCreateCoop.classList.remove('btn-gold');
-    el.btnCreateCoop.classList.add('btn-muted');
-  } else {
-    el.btnJoinRoom.classList.remove('btn-gold');
-    el.btnJoinRoom.classList.add('btn-crimson');
-    el.btnJoinRoom.textContent = '방 참가';
-    el.btnCreateCoop.classList.remove('btn-muted');
-    el.btnCreateCoop.classList.add('btn-gold');
+function setEntryMode(mode = 'home', inviteCode = '') {
+  const validMode = ['home', 'create', 'join', 'invite'].includes(mode) ? mode : 'home';
+  state.entryMode = validMode;
+  if (el.lobbyEntryPanel) {
+    el.lobbyEntryPanel.dataset.entryMode = validMode;
+    el.lobbyEntryPanel.classList.toggle('is-invite-mode', validMode === 'invite');
   }
+
+  const code = normalizeRoomCode(inviteCode || el.roomCodeInput?.value || '');
+  if (el.inviteCallout) {
+    el.inviteCallout.hidden = validMode !== 'invite';
+  }
+  if (el.entrySubTitle) {
+    el.entrySubTitle.textContent = validMode === 'join' ? '방 코드로 입장' : '새 방 만들기';
+  }
+  if (el.btnEntryBack) {
+    el.btnEntryBack.textContent = validMode === 'invite' ? '다른 방 찾기' : '← 뒤로';
+  }
+
+  if (validMode === 'invite' && code.length === 4) {
+    if (el.inviteCalloutTitle) el.inviteCalloutTitle.textContent = `초대받은 방 [${code}]`;
+    el.btnJoinRoom.textContent = `[${code}] 방 바로 입장하기!`;
+  } else {
+    el.btnJoinRoom.textContent = '입장하기!';
+  }
+  syncDebugState();
 }
+
+el.btnModeCreate?.addEventListener('click', () => {
+  audio.playSfx('ui_tap');
+  setEntryMode('create');
+  el.teamNameInput?.focus();
+});
+
+el.btnModeJoin?.addEventListener('click', () => {
+  audio.playSfx('ui_tap');
+  setEntryMode('join');
+  el.roomCodeInput?.focus();
+});
+
+el.btnEntryBack?.addEventListener('click', () => {
+  audio.playSfx('ui_tap');
+  if (state.entryMode === 'invite') {
+    if (el.roomCodeInput) el.roomCodeInput.value = '';
+    try {
+      window.history.replaceState({}, '', window.location.pathname);
+    } catch {
+      // ignore
+    }
+  }
+  setEntryMode('home');
+});
 
 el.btnMuteToggle.addEventListener('click', () => {
   audio.toggleMute();
@@ -1742,7 +1891,7 @@ function handleExplicitLeaveToEntry() {
   state.effectiveDirs = [];
   state.connectedCount = 0;
   leaderboardUi.setHighlightRoomCode(null);
-  configureInviteEntryUi('');
+  setEntryMode('home');
   setScreen('entry');
   syncDebugState();
 }
@@ -1804,13 +1953,13 @@ el.btnSyncConfirm.addEventListener('click', () => {
 
   if (queryRoom.length === 4) {
     el.roomCodeInput.value = queryRoom;
-    configureInviteEntryUi(queryRoom);
+    setEntryMode('invite', queryRoom);
     const existingStored = net.loadStoredSession();
     if (existingStored && existingStored.roomCode !== queryRoom) {
       net.clearStoredSession();
     }
   } else {
-    configureInviteEntryUi('');
+    setEntryMode('home');
   }
 
   leaderboardUi.fetchLatest();

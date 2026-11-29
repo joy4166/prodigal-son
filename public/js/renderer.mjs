@@ -126,6 +126,9 @@ export class WorldRenderer {
     this.dawnMoteAccumSec = 0;
     this.prevHordeCount = 0;
     this.activeGuiltTags = [];
+    this.guidanceCache = { key: null, tiles: [], leadDir: null };
+    this.lastFootstepCount = 0;
+    this.lastLeadFootstepDir = null;
 
     this.windStreaks = Array.from({ length: 40 }, (_, i) => ({
       x: (i * 43) % GAME_WIDTH,
@@ -345,6 +348,9 @@ export class WorldRenderer {
     this.gateBurstSec = 0;
     this.prevHordeCount = 0;
     this.activeGuiltTags = [];
+    this.guidanceCache = { key: null, tiles: [], leadDir: null };
+    this.lastFootstepCount = 0;
+    this.lastLeadFootstepDir = null;
     if (prodigal) {
       this.smoothPos.set('__prodigal__', { x: prodigal.x, y: prodigal.y });
       this.cameraX = this.clampCameraX(prodigal.x);
@@ -502,7 +508,7 @@ export class WorldRenderer {
           key: 'pig',
           x,
           y: y - 34,
-          text: '-12 허기!',
+          text: `-${STAGE_CONFIG.STAGE_2.PIG_LAUNCH_HUNGER_PENALTY} 허기!`,
           tone: 'danger',
           life: 0.9,
           vy: -18,
@@ -528,7 +534,7 @@ export class WorldRenderer {
           key: 'carob',
           x,
           y: y - 32,
-          text: '+28 허기 회복',
+          text: `+${STAGE_CONFIG.STAGE_2.CAROB_RESTORE} 허기 회복`,
           tone: 'olive',
           life: 0.95,
           vy: -18,
@@ -753,7 +759,7 @@ export class WorldRenderer {
           key: 'guilt_hit',
           x: prod.x,
           y: prod.y - 34,
-          text: '+24 죄책감',
+          text: `+${STAGE_CONFIG.STAGE_4.GUILT_PER_HIT} 죄책감`,
           tone: 'violet',
           life: 0.9,
           vy: -16,
@@ -793,7 +799,7 @@ export class WorldRenderer {
           key: 'lantern',
           x,
           y: y - 36,
-          text: '-50 죄책감 정화!',
+          text: `-${STAGE_CONFIG.STAGE_4.LANTERN_CLEANSE_AMOUNT} 죄책감 정화!`,
           tone: 'olive',
           life: 1.15,
           vy: -16,
@@ -1098,6 +1104,215 @@ export class WorldRenderer {
   }
 
   /**
+   * Computes & caches tile-BFS path from Prodigal to active waypoint for floor footsteps.
+   * Recomputes only on tile step, waypoint change, or closed-gate state change (< 0.15ms).
+   */
+  computeGuidancePathTiles(stageId, mapData, prodigal, activeWp, entities) {
+    if (!mapData?.layers?.collision || !prodigal || !activeWp) {
+      return { tiles: [], leadDir: null };
+    }
+    const w = mapData.width || 48;
+    const h = mapData.height || 48;
+    const col = mapData.layers.collision;
+    const sx = Math.max(0, Math.min(w - 1, Math.floor(prodigal.x / TILE_SIZE)));
+    const sy = Math.max(0, Math.min(h - 1, Math.floor(prodigal.y / TILE_SIZE)));
+    const gx = Math.max(0, Math.min(w - 1, Math.floor(activeWp.x / TILE_SIZE)));
+    const gy = Math.max(0, Math.min(h - 1, Math.floor(activeWp.y / TILE_SIZE)));
+
+    const closedGates = [];
+    let gateMask = '';
+    for (const ent of entities) {
+      if ((ent.type === 'gate_door' || ent.type === 'timed_gate') && ent.state === 'closed') {
+        closedGates.push(ent);
+        gateMask += `${ent.id}|`;
+      }
+    }
+
+    const cacheKey = `${stageId}:${sx},${sy}->${gx},${gy}:${gateMask}`;
+    if (this.guidanceCache.key === cacheKey) {
+      return this.guidanceCache;
+    }
+
+    const isBlocked = (tx, ty) => {
+      if (tx < 0 || ty < 0 || tx >= w || ty >= h) return true;
+      if (col[ty * w + tx] === 1) return true;
+      if (closedGates.length > 0) {
+        const px = tx * TILE_SIZE + 8;
+        const py = ty * TILE_SIZE + 8;
+        for (const g of closedGates) {
+          if (Math.abs(px - g.x) <= 16 && py >= g.y - 14 && py <= g.y + 2) return true;
+        }
+      }
+      return false;
+    };
+
+    const snapWalkable = (tx, ty) => {
+      if (!isBlocked(tx, ty)) return [tx, ty];
+      for (const [ox, oy] of [[0, -1], [0, 1], [-1, 0], [1, 0], [-1, -1], [1, 1]]) {
+        if (!isBlocked(tx + ox, ty + oy)) return [tx + ox, ty + oy];
+      }
+      return [tx, ty];
+    };
+
+    const [stx, sty] = snapWalkable(sx, sy);
+    const [gtx, gty] = snapWalkable(gx, gy);
+    const startIdx = sty * w + stx;
+    const goalIdx = gty * w + gtx;
+
+    const visited = new Uint8Array(w * h);
+    const prev = new Int32Array(w * h).fill(-1);
+    const queue = [startIdx];
+    visited[startIdx] = 1;
+    let head = 0;
+
+    while (head < queue.length) {
+      const cur = queue[head++];
+      if (cur === goalIdx) break;
+      const cx = cur % w;
+      const cy = Math.floor(cur / w);
+      for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        const nIdx = ny * w + nx;
+        if (nx >= 0 && nx < w && ny >= 0 && ny < h && !visited[nIdx] && !isBlocked(nx, ny)) {
+          visited[nIdx] = 1;
+          prev[nIdx] = cur;
+          queue.push(nIdx);
+        }
+      }
+    }
+
+    const tiles = [];
+    if (visited[goalIdx]) {
+      let cur = goalIdx;
+      while (cur !== -1) {
+        tiles.push({ tx: cur % w, ty: Math.floor(cur / w) });
+        cur = prev[cur];
+      }
+      tiles.reverse();
+    }
+
+    let leadDir = null;
+    if (tiles.length >= 2) {
+      const ref = tiles[Math.min(tiles.length - 1, 3)];
+      const dx = ref.tx - tiles[0].tx;
+      const dy = ref.ty - tiles[0].ty;
+      if (Math.abs(dy) >= Math.abs(dx)) {
+        leadDir = dy < 0 ? 'UP' : dy > 0 ? 'DOWN' : null;
+      } else {
+        leadDir = dx < 0 ? 'LEFT' : dx > 0 ? 'RIGHT' : null;
+      }
+    }
+
+    this.guidanceCache = { key: cacheKey, tiles, leadDir };
+    return this.guidanceCache;
+  }
+
+  /**
+   * Renders 24px-spaced alternating 5x7px golden pixel footsteps on the floor (tiles 2..14 ahead)
+   * plus pulsing golden double target ring under active waypoint (ART_BIBLE.md v4.0 §1.2).
+   */
+  renderFloorGoldenFootsteps(ctx, stageId, phase, mapData, smoothProd, activeWp, entities, camX, camY, nowMs) {
+    if (phase !== 'PLAYING' || !activeWp || !mapData) {
+      this.lastFootstepCount = 0;
+      this.lastLeadFootstepDir = null;
+      return;
+    }
+
+    const { tiles, leadDir } = this.computeGuidancePathTiles(stageId, mapData, smoothProd, activeWp, entities);
+    this.lastLeadFootstepDir = leadDir;
+
+    // 1) Pulsing golden double target ring on active waypoint floor
+    const wx = Math.round(activeWp.x - camX);
+    const wy = Math.round(activeWp.y - camY - 2);
+    if (wx >= -28 && wx <= GAME_WIDTH + 28 && wy >= -28 && wy <= GAME_HEIGHT + 28) {
+      const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.008);
+      const rOuter = 16 + Math.round(pulse * 5);
+      const rInner = 11 + Math.round(pulse * 3);
+      ctx.save();
+      ctx.strokeStyle = activeWp.kind === 'switch' ? '#F7C844' : '#FFF099';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(wx, wy, rOuter, Math.round(rOuter * 0.65), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#D48E24';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.ellipse(wx, wy, rInner, Math.round(rInner * 0.65), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2) Build world-space polyline across tiles[2..14] ahead and sample alternating footprints every 24px
+    const slice = tiles.slice(2, Math.min(tiles.length, 15));
+    if (slice.length === 0) {
+      this.lastFootstepCount = 0;
+      return;
+    }
+
+    const waveStep = (nowMs / 1000) * 6; // 6Hz sequential forward wave
+    let markerIdx = 0;
+    let accumPx = 0;
+    let prevPt = { x: slice[0].tx * TILE_SIZE + 8, y: slice[0].ty * TILE_SIZE + 8 };
+
+    const drawFootprintAt = (worldX, worldY, dirX, dirY, stepParity, seqIdx) => {
+      const len = Math.hypot(dirX, dirY) || 1;
+      const ux = dirX / len;
+      const uy = dirY / len;
+      const perpX = -uy;
+      const perpY = ux;
+      const latOffset = stepParity % 2 === 0 ? -3.5 : 3.5;
+
+      const fx = Math.round(worldX + perpX * latOffset - camX);
+      const fy = Math.round(worldY + perpY * latOffset - camY);
+      if (fx < -8 || fx > GAME_WIDTH + 8 || fy < -8 || fy > GAME_HEIGHT + 8) return;
+
+      const phaseDist = ((seqIdx - waveStep) % 8 + 8) % 8;
+      const brightness = phaseDist < 2.5 ? 0.94 : 0.56 + 0.14 * Math.sin(phaseDist);
+
+      ctx.save();
+      ctx.globalAlpha = brightness;
+      ctx.translate(fx, fy);
+      ctx.rotate(Math.atan2(uy, ux) + Math.PI * 0.5);
+
+      // 5x7 crisp pixel footprint (#1E1619 sel-out -> #D48E24 shade -> #F7C844 body -> #FFF099 core)
+      ctx.fillStyle = '#1E1619';
+      ctx.fillRect(-3, -4, 5, 7);
+      ctx.fillStyle = '#D48E24';
+      ctx.fillRect(-2, -3, 3, 5);
+      ctx.fillStyle = '#F7C844';
+      ctx.fillRect(-2, -2, 3, 3);
+      ctx.fillStyle = '#FFF099';
+      ctx.fillRect(-1, -3, 2, 2);
+      ctx.fillRect(-1, 1, 1, 1);
+
+      ctx.restore();
+      markerIdx += 1;
+    };
+
+    // First marker near slice[0]
+    const nextPt0 = slice.length > 1
+      ? { x: slice[1].tx * TILE_SIZE + 8, y: slice[1].ty * TILE_SIZE + 8 }
+      : { x: activeWp.x, y: activeWp.y };
+    drawFootprintAt(prevPt.x, prevPt.y, nextPt0.x - prevPt.x, nextPt0.y - prevPt.y, 0, 0);
+
+    for (let i = 1; i < slice.length && markerIdx < 8; i += 1) {
+      const curPt = { x: slice[i].tx * TILE_SIZE + 8, y: slice[i].ty * TILE_SIZE + 8 };
+      const segDx = curPt.x - prevPt.x;
+      const segDy = curPt.y - prevPt.y;
+      const segLen = Math.hypot(segDx, segDy);
+      accumPx += segLen;
+      if (accumPx >= 24) {
+        accumPx -= 24;
+        drawFootprintAt(curPt.x, curPt.y, segDx, segDy, markerIdx, markerIdx);
+      }
+      prevPt = curPt;
+    }
+
+    this.lastFootstepCount = markerIdx;
+  }
+
+  /**
    * Stepped 4px pixel bands for Act 3 DAWN_EMBRACE rendered BENEATH Father & Prodigal
    * so Father & Prodigal remain 100% razor-sharp & heroic at the climax!
    */
@@ -1224,6 +1439,21 @@ export class WorldRenderer {
       this.renderZones(ctx, stage, mapData, camX, camY, nowMs);
     }
 
+    // 2.5. Alternating 5x7px floor golden footsteps + active waypoint halo (v4.0)
+    const activeWpFloor = objectiveWaypoint || waypoint;
+    this.renderFloorGoldenFootsteps(
+      ctx,
+      stage,
+      phase,
+      mapData,
+      smoothProd,
+      activeWpFloor,
+      entities,
+      camX,
+      camY,
+      nowMs
+    );
+
     // 3. Stage 1-2 Beat 4 Abyss Pit beneath collapsing floor
     if (stage === 'STAGE_1_2' && phase === 'BANKRUPTCY_CLIMAX' && climaxBeat === 4) {
       const px = Math.round(smoothProd.x - camX);
@@ -1308,6 +1538,17 @@ export class WorldRenderer {
         ctx.fill();
         ctx.strokeStyle = ent.type === 'false_friend' ? '#F7C844' : '#D14949';
         ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (ent.type === 'carob_pod' && stage.startsWith('STAGE_2')) {
+        ctx.save();
+        const rHalo = 10 + pulseWave * 1.5;
+        ctx.strokeStyle = pulseWave > 0.5 ? '#FFF099' : '#B8D474';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(Math.round(sx), Math.round(sy - 3), rHalo, Math.round(rHalo * 0.65), 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -1804,8 +2045,12 @@ export class WorldRenderer {
     const placeBox = (rawX, rawY, text, isAccent) => {
       const estW = Math.max(46, text.length * 8 + 14);
       const estH = 18;
+      const minYBound = estH * 0.5 + 4;
+      const maxYBound = phase === 'ENCIRCLEMENT_STUN'
+        ? Math.min(GAME_HEIGHT - estH * 0.5 - 4, Math.floor(GAME_HEIGHT * 0.72) - estH * 0.5)
+        : GAME_HEIGHT - estH * 0.5 - 4;
       let px = Math.max(estW * 0.5 + 4, Math.min(GAME_WIDTH - estW * 0.5 - 4, rawX));
-      let py = Math.max(estH * 0.5 + 4, Math.min(GAME_HEIGHT - estH * 0.5 - 4, rawY));
+      let py = Math.max(minYBound, Math.min(maxYBound, rawY));
 
       for (let pass = 0; pass < 3; pass += 1) {
         for (const box of placedBoxes) {
@@ -1813,7 +2058,7 @@ export class WorldRenderer {
           const overlapY = (estH + box.h) * 0.5 + 3 - Math.abs(py - box.y);
           if (overlapX > 0 && overlapY > 0) {
             py += py <= box.y ? -overlapY : overlapY;
-            py = Math.max(estH * 0.5 + 4, Math.min(GAME_HEIGHT - estH * 0.5 - 4, py));
+            py = Math.max(minYBound, Math.min(maxYBound, py));
           }
         }
       }

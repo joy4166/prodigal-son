@@ -19,7 +19,7 @@
     <!-- =================================================================== -->
     <main id="screen-lobby" class="screen-view is-active" aria-label="대기실 및 입장 화면">
       <!-- Entry Card (Create / Solo / Hall of Fame / Join — DOM order matches visual order!) -->
-      <section id="lobby-entry-panel" class="nds-card lobby-panel">
+      <section id="lobby-entry-panel" class="nds-card lobby-panel" data-entry-mode="home">
         <header class="brand-header">
           <div class="brand-logo-wrap">
             <img
@@ -37,14 +37,48 @@
           </div>
         </header>
 
-        <div id="invite-callout" class="invite-callout" hidden>
+        <div id="entry-home-hub" class="entry-home-hub">
+          <button id="btn-mode-create" type="button" class="pixel-btn btn-gold btn-hero-choice">
+            <span class="btn-main-text">방 만들기</span>
+            <span class="btn-sub-text">새 방을 열고 QR로 친구 초대</span>
+          </button>
+
+          <button id="btn-mode-join" type="button" class="pixel-btn btn-crimson btn-hero-choice">
+            <span class="btn-main-text">방 입장하기</span>
+            <span class="btn-sub-text">4자리 방 코드 입력하고 합류</span>
+          </button>
+
+          <div class="entry-secondary-row">
+            <button id="btn-start-solo" type="button" class="pixel-btn btn-parchment">
+              <span class="btn-main-text">혼자 연습</span>
+              <span class="btn-sub-text">1인 4방향 체험</span>
+            </button>
+
+            <button id="btn-open-leaderboard" type="button" class="pixel-btn btn-muted btn-trophy-cta">
+              <span class="btn-inline-icon-row">
+                <img src="/assets/ui/icon_trophy.png" width="16" height="16" class="pixel-inline-icon" alt="" />
+                <span class="btn-main-text">랭킹 보기</span>
+              </span>
+              <span class="btn-sub-text">우리 팀 순위 TOP 10</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="entry-sub-header" class="entry-sub-header">
+          <button id="btn-entry-back" type="button" class="pixel-btn btn-muted btn-entry-back">
+            ← 뒤로
+          </button>
+          <span id="entry-sub-title" class="entry-sub-title">새 방 만들기</span>
+        </div>
+
+        <div id="invite-callout" class="invite-callout">
           <strong id="invite-callout-title">초대받은 방 입장</strong>
-          <span>나의 이름을 입력하고 바로 참가 버튼을 눌러 합류하세요.</span>
+          <span>이름만 입력하고 바로 아래 버튼을 누르세요!</span>
         </div>
 
         <div class="entry-fields-grid">
           <div class="field-group field-nickname">
-            <label for="nickname-input" class="field-label">나의 이름 (조원 표시)</label>
+            <label for="nickname-input" class="field-label">내 이름</label>
             <input
               id="nickname-input"
               class="pixel-input"
@@ -56,58 +90,45 @@
           </div>
 
           <div class="field-group field-teamname">
-            <label for="team-name-input" class="field-label">팀 이름 (방 생성 시)</label>
+            <label for="team-name-input" class="field-label">우리 팀 이름</label>
             <input
               id="team-name-input"
               class="pixel-input"
               type="text"
               maxlength="16"
               autocomplete="off"
-              placeholder="예: 청년1, 은혜2팀"
+              placeholder="예: 청년1팀, 은혜조"
             />
           </div>
         </div>
 
         <div class="entry-actions">
           <button id="btn-create-coop" type="button" class="pixel-btn btn-gold">
-            <span class="btn-main-text">방 만들기 (2~4인 협동)</span>
-            <span class="btn-sub-text">팀 이름 등록 · 4자리 코드 · QR 생성</span>
+            <span class="btn-main-text">방 만들고 QR 열기!</span>
+            <span class="btn-sub-text">4자리 방 코드 · QR 자동 생성</span>
           </button>
-
-          <div class="entry-secondary-row">
-            <button id="btn-start-solo" type="button" class="pixel-btn btn-parchment">
-              <span class="btn-main-text">혼자 체험 (1인)</span>
-              <span class="btn-sub-text">4방향 단독 프리뷰</span>
-            </button>
-
-            <button id="btn-open-leaderboard" type="button" class="pixel-btn btn-muted btn-trophy-cta">
-              <span class="btn-inline-icon-row">
-                <img src="/assets/ui/icon_trophy.png" width="16" height="16" class="pixel-inline-icon" alt="" />
-                <span class="btn-main-text">명예의 전당 랭킹</span>
-              </span>
-              <span class="btn-sub-text">실시간 협동 TOP 10</span>
-            </button>
-          </div>
         </div>
 
         <form id="join-room-form" class="join-bar" autocomplete="off">
-          <label for="room-code-input" class="sr-only">4자리 방 코드</label>
-          <input
-            id="room-code-input"
-            class="pixel-input code-input"
-            type="text"
-            maxlength="4"
-            inputmode="text"
-            autocapitalize="characters"
-            placeholder="코드 4자리"
-          />
+          <div class="field-group field-roomcode">
+            <label for="room-code-input" class="field-label">4자리 방 코드</label>
+            <input
+              id="room-code-input"
+              class="pixel-input code-input"
+              type="text"
+              maxlength="4"
+              inputmode="text"
+              autocapitalize="characters"
+              placeholder="예: A7K2"
+            />
+          </div>
           <button id="btn-join-room" type="submit" class="pixel-btn btn-crimson">
-            방 참가
+            입장하기!
           </button>
         </form>
 
         <p class="coop-rule-tip">
-          한 명의 탕자를 조원들이 무작위 배정된 방향키로 함께 움직입니다.
+          한 명의 탕자를 친구들과 방향키를 나눠 함께 조종해요.
         </p>
       </section>
 
@@ -167,7 +188,8 @@
           <div class="hud-title-row">
             <span id="hud-room-badge" class="hud-room-pill">----</span>
             <span id="hud-team-badge" class="hud-team-pill">순례자 팀</span>
-            <h2 id="hud-stage-title" class="hud-stage-title">프롤로그: 아버지의 집을 떠나</h2>
+            <h2 id="hud-stage-title" class="hud-stage-title">프롤로그</h2>
+            <span id="hud-goal-banner" class="hud-goal-banner">함께 출발할까요?</span>
           </div>
           <div class="hud-gauge-row">
             <div id="hud-primary-stat" class="hud-stat-chip">
@@ -211,8 +233,16 @@
             aria-label="스테이지 미션 브리핑"
             hidden
           >
-            <div class="briefing-kicker">MISSION BRIEFING</div>
+            <div id="briefing-role-status" class="briefing-role-status">이번 장 내 화살표</div>
             <h3 id="briefing-stage-title" class="briefing-stage-title">제1-1장: 먼 나라의 연회 골목</h3>
+
+            <div class="briefing-role-bar">
+              <span class="briefing-role-label">
+                <span class="briefing-dpad-icon" aria-hidden="true"></span>
+                내 담당 화살표
+              </span>
+              <div id="briefing-my-arrows" class="briefing-arrow-chips"></div>
+            </div>
 
             <div class="briefing-row">
               <span class="briefing-tag is-goal">
@@ -222,20 +252,12 @@
               <p id="briefing-objective" class="briefing-copy"></p>
             </div>
 
-            <div class="briefing-row is-warn-row">
-              <span class="briefing-tag is-warn">
-                <img src="/assets/ui/icon_alert_bang.png" width="14" height="14" class="pixel-inline-icon" alt="" />
-                주의
+            <div class="briefing-row is-tip-row">
+              <span class="briefing-tag is-tip">
+                <img src="/assets/ui/icon_lantern.png" width="14" height="14" class="pixel-inline-icon" alt="" />
+                팁
               </span>
               <p id="briefing-warning" class="briefing-copy"></p>
-            </div>
-
-            <div class="briefing-role-bar">
-              <span class="briefing-role-label">
-                <span class="briefing-dpad-icon" aria-hidden="true"></span>
-                내 담당 화살표
-              </span>
-              <div id="briefing-my-arrows" class="briefing-arrow-chips"></div>
             </div>
           </section>
         </div>

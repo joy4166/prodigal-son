@@ -289,6 +289,14 @@ test('v3.0 Multi-Viewport E2E: Phone (360/390), iPad Portrait/Landscape, Gamepad
     });
     assert.deepEqual(logoInfo, { complete: true, nw: 240, nh: 84 });
 
+    assert.equal(await t1.page.evaluate(() => window.__GAME_STATE__.entryMode), 'home');
+    await t1.page.click('#btn-mode-join');
+    assert.equal(await t1.page.evaluate(() => window.__GAME_STATE__.entryMode), 'join');
+    await t1.page.click('#btn-entry-back');
+    assert.equal(await t1.page.evaluate(() => window.__GAME_STATE__.entryMode), 'home');
+    await t1.page.click('#btn-mode-create');
+    assert.equal(await t1.page.evaluate(() => window.__GAME_STATE__.entryMode), 'create');
+
     await t1.page.fill('#nickname-input', '다윗');
     await t1.page.fill('#team-name-input', '은혜2');
     await t1.page.click('#btn-create-coop');
@@ -302,6 +310,7 @@ test('v3.0 Multi-Viewport E2E: Phone (360/390), iPad Portrait/Landscape, Gamepad
       diagnostics,
       VIEWPORTS.IPAD_LANDSCAPE
     );
+    assert.equal(await t2.page.evaluate(() => window.__GAME_STATE__.entryMode), 'invite');
     await t2.page.fill('#nickname-input', '요나단');
     await t2.page.click('#btn-join-room');
     await t1.page.waitForFunction(() => window.__GAME_STATE__?.connectedCount === 2);
@@ -369,18 +378,30 @@ test('v3.0 Multi-Viewport E2E: Phone (360/390), iPad Portrait/Landscape, Gamepad
     assert.ok(ipadPMetrics.leftBtns[0].w >= 48 && ipadPMetrics.leftBtns[0].h >= 48);
     assert.ok(ipadPMetrics.rightBtns[0].w >= 48 && ipadPMetrics.rightBtns[0].h >= 48);
 
-    // Verify iPad Landscape TABLET_LANDSCAPE 2-column layout
+    // Verify iPad Landscape TABLET_LANDSCAPE 2-column layout + hidden #narrative-dock & golden footsteps
+    await t2.page.waitForFunction(
+      () => (window.__GAME_STATE__?.footstepCount ?? 0) > 0,
+      null,
+      { timeout: 4000 }
+    );
     const ipadLMetrics = await t2.page.evaluate(() => {
       const canvasRect = document.getElementById('game-canvas')?.getBoundingClientRect();
       const padRect = document.getElementById('touch-pad-container')?.getBoundingClientRect();
+      const dockHidden = document.getElementById('narrative-dock')?.hidden === true;
       return {
         tier: window.__GAME_STATE__.layoutTier,
         eff: window.__GAME_STATE__.effectiveDirs,
+        dockHidden,
+        footstepCount: window.__GAME_STATE__.footstepCount,
+        hudGoalText: window.__GAME_STATE__.hudGoalText,
         canvasRight: canvasRect?.right,
         padLeft: padRect?.left,
       };
     });
     assert.equal(ipadLMetrics.tier, 'TABLET_LANDSCAPE');
+    assert.equal(ipadLMetrics.dockHidden, true, '#narrative-dock must be hidden during ARCADE_STAGES');
+    assert.ok(ipadLMetrics.footstepCount > 0, 'Golden footsteps must render during PLAYING');
+    assert.ok([...(ipadLMetrics.hudGoalText || '')].length <= 16, `hudGoalText too long: ${ipadLMetrics.hudGoalText}`);
     assert.deepEqual(ipadLMetrics.eff, expectedSchedule2p[tugStage][1]);
     assert.ok(ipadLMetrics.padLeft >= ipadLMetrics.canvasRight - 4, 'Landscape D-Pad must sit in right column');
 
@@ -419,6 +440,7 @@ test('v3.0 Multi-Viewport E2E: Phone (360/390), iPad Portrait/Landscape, Gamepad
       diagnostics,
       VIEWPORTS.MOBILE_390
     );
+    await p1.click('#btn-mode-create');
     await p1.fill('#nickname-input', '요한');
     await p1.fill('#team-name-input', '소망청년3조');
     await p1.click('#btn-create-coop');
@@ -700,6 +722,7 @@ test('v3.0 Multi-Viewport E2E: Phone (360/390), iPad Portrait/Landscape, Gamepad
     await hostTab.page.keyboard.press('Escape');
     await hostTab.page.waitForFunction(() => window.__GAME_STATE__?.leaderboardModalOpen === false);
 
+    await hostTab.page.click('#btn-mode-create');
     await hostTab.page.fill('#nickname-input', '돌아온탕자일');
     await hostTab.page.fill('#team-name-input', '청년1부다윗과요나단소망팀A');
     await hostTab.page.click('#btn-create-coop');
@@ -729,11 +752,21 @@ test('v3.0 Multi-Viewport E2E: Phone (360/390), iPad Portrait/Landscape, Gamepad
         assert.deepEqual(eff, expected4p[st][s], `4P Fisher-Yates ${st} slot ${s}`);
       }
       await assertZeroOverflow(hostTab.page, `4P 360x660 ${st} STAGE_BRIEFING`);
-      const titleTruncated = await hostTab.page.evaluate(() => {
-        const el = document.getElementById('hud-stage-title');
-        return el.scrollWidth > el.clientWidth;
+      const hudAudit = await hostTab.page.evaluate(() => {
+        const elTitle = document.getElementById('hud-stage-title');
+        const elBanner = document.getElementById('hud-goal-banner');
+        const dockHidden = document.getElementById('narrative-dock')?.hidden === true;
+        return {
+          titleTrunc: elTitle.scrollWidth > elTitle.clientWidth,
+          bannerTrunc: elBanner.scrollWidth > elBanner.clientWidth,
+          bannerLen: [...(elBanner.textContent || '')].length,
+          dockHidden,
+        };
       });
-      assert.equal(titleTruncated, false, `360x660 #hud-stage-title must not truncate on ${st}`);
+      assert.equal(hudAudit.titleTrunc, false, `360x660 #hud-stage-title must not truncate on ${st}`);
+      assert.equal(hudAudit.bannerTrunc, false, `360x660 #hud-goal-banner must not truncate on ${st}`);
+      assert.ok(hudAudit.bannerLen <= 16, `360x660 #hud-goal-banner > 16 chars on ${st}`);
+      assert.equal(hudAudit.dockHidden, true, `#narrative-dock must stay hidden on ${st}`);
     }
 
     await Promise.all(tabs.map((tb) => tb.ctx.close()));

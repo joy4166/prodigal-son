@@ -1159,31 +1159,57 @@ export class WorldRenderer {
     const startIdx = sty * w + stx;
     const goalIdx = gty * w + gtx;
 
-    const visited = new Uint8Array(w * h);
+    // Center-lane weighted Dijkstra: keep golden footsteps down the center of 5-tile corridors & 32px gates!
+    const dist = new Int32Array(w * h).fill(1e9);
     const prev = new Int32Array(w * h).fill(-1);
-    const queue = [startIdx];
-    visited[startIdx] = 1;
-    let head = 0;
+    const settled = new Uint8Array(w * h);
+    dist[startIdx] = 0;
+    const open = [startIdx];
 
-    while (head < queue.length) {
-      const cur = queue[head++];
+    const tileEdgePenalty = (nx, ny) => {
+      for (const [ax, ay] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        if (isBlocked(nx + ax, ny + ay)) return 5;
+      }
+      return 1;
+    };
+
+    while (open.length > 0) {
+      let bestPos = 0;
+      let bestDist = dist[open[0]];
+      for (let i = 1; i < open.length; i += 1) {
+        const d = dist[open[i]];
+        if (d < bestDist) {
+          bestDist = d;
+          bestPos = i;
+        }
+      }
+      const cur = open[bestPos];
+      open[bestPos] = open[open.length - 1];
+      open.pop();
+
+      if (settled[cur]) continue;
+      settled[cur] = 1;
       if (cur === goalIdx) break;
+
       const cx = cur % w;
       const cy = Math.floor(cur / w);
       for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
         const nx = cx + dx;
         const ny = cy + dy;
+        if (nx < 0 || nx >= w || ny < 0 || ny >= h || isBlocked(nx, ny)) continue;
         const nIdx = ny * w + nx;
-        if (nx >= 0 && nx < w && ny >= 0 && ny < h && !visited[nIdx] && !isBlocked(nx, ny)) {
-          visited[nIdx] = 1;
+        if (settled[nIdx]) continue;
+        const nd = bestDist + tileEdgePenalty(nx, ny);
+        if (nd < dist[nIdx]) {
+          dist[nIdx] = nd;
           prev[nIdx] = cur;
-          queue.push(nIdx);
+          open.push(nIdx);
         }
       }
     }
 
     const tiles = [];
-    if (visited[goalIdx]) {
+    if (dist[goalIdx] < 1e9) {
       let cur = goalIdx;
       while (cur !== -1) {
         tiles.push({ tx: cur % w, ty: Math.floor(cur / w) });
@@ -2045,20 +2071,28 @@ export class WorldRenderer {
     const placeBox = (rawX, rawY, text, isAccent) => {
       const estW = Math.max(46, text.length * 8 + 14);
       const estH = 18;
+      const minXBound = estW * 0.5 + 4;
+      const maxXBound = GAME_WIDTH - estW * 0.5 - 4;
       const minYBound = estH * 0.5 + 4;
       const maxYBound = phase === 'ENCIRCLEMENT_STUN'
         ? Math.min(GAME_HEIGHT - estH * 0.5 - 4, Math.floor(GAME_HEIGHT * 0.72) - estH * 0.5)
         : GAME_HEIGHT - estH * 0.5 - 4;
-      let px = Math.max(estW * 0.5 + 4, Math.min(GAME_WIDTH - estW * 0.5 - 4, rawX));
+      let px = Math.max(minXBound, Math.min(maxXBound, rawX));
       let py = Math.max(minYBound, Math.min(maxYBound, rawY));
 
-      for (let pass = 0; pass < 3; pass += 1) {
+      for (let pass = 0; pass < 4; pass += 1) {
         for (const box of placedBoxes) {
           const overlapX = (estW + box.w) * 0.5 + 4 - Math.abs(px - box.x);
           const overlapY = (estH + box.h) * 0.5 + 3 - Math.abs(py - box.y);
           if (overlapX > 0 && overlapY > 0) {
-            py += py <= box.y ? -overlapY : overlapY;
-            py = Math.max(minYBound, Math.min(maxYBound, py));
+            if (overlapX < overlapY * 1.4) {
+              px += px <= box.x ? -overlapX * 0.65 : overlapX * 0.65;
+              px = Math.max(minXBound, Math.min(maxXBound, px));
+            }
+            if ((estH + box.h) * 0.5 + 3 - Math.abs(py - box.y) > 0) {
+              py += py <= box.y ? -overlapY * 0.7 : overlapY * 0.7;
+              py = Math.max(minYBound, Math.min(maxYBound, py));
+            }
           }
         }
       }
@@ -2095,8 +2129,8 @@ export class WorldRenderer {
     const count = Math.min(8, Math.max(6, Math.min(8, visibleShadows.length)));
     for (let k = 0; k < count; k += 1) {
       const angle = -Math.PI * 0.5 + (k * Math.PI * 2) / count;
-      const radiusX = 86 + (k % 2) * 10;
-      const radiusY = 68 + (k % 2) * 8;
+      const radiusX = 96 + (k % 2) * 12;
+      const radiusY = 66 + (k % 2) * 8;
       const rx = prodSx + Math.cos(angle) * radiusX;
       const ry = prodSy + Math.sin(angle) * radiusY;
       const text = SHADOW_GUILT_TAGS[(k + cycle) % SHADOW_GUILT_TAGS.length];

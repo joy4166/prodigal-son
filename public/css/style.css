@@ -349,14 +349,16 @@ img {
   line-height: 1.3;
 }
 
+#lobby-entry-panel .game-subtitle {
+  display: none;
+}
+
 #lobby-entry-panel[data-entry-mode='home'] .entry-sub-header,
 #lobby-entry-panel[data-entry-mode='home'] .invite-callout,
 #lobby-entry-panel[data-entry-mode='home'] .entry-fields-grid,
 #lobby-entry-panel[data-entry-mode='home'] .entry-actions,
 #lobby-entry-panel[data-entry-mode='home'] .join-bar,
-#lobby-entry-panel[data-entry-mode='home'] .coop-rule-tip,
-#lobby-entry-panel[data-entry-mode='home'] .game-subtitle,
-#lobby-entry-panel[data-entry-mode='invite'] .game-subtitle {
+#lobby-entry-panel[data-entry-mode='home'] .coop-rule-tip {
   display: none;
 }
 
@@ -863,14 +865,16 @@ img {
   letter-spacing: -0.04em;
 }
 
-#screen-game.is-arcade-focus .hud-room-pill,
+#screen-game .hud-room-pill,
 #screen-game.is-arcade-focus .hud-sub-chip,
-#screen-game.is-arcade-focus #team-online-pill {
+#screen-game.is-arcade-focus #team-online-pill,
+#screen-game.is-comic-mode .team-compass-bar,
+#screen-game.is-comic-mode #teammate-input-strip {
   display: none;
 }
 
 @media (max-width: 520px) {
-  #screen-game.is-arcade-focus .hud-team-pill {
+  #screen-game .hud-team-pill {
     display: none;
   }
 }

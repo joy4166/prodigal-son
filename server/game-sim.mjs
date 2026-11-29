@@ -1704,8 +1704,23 @@ export class GameSim {
         if (this.canOccupy(nextX, this.prodigal.y)) {
           this.prodigal.x = nextX;
         } else {
-          blockedX = true;
-          this.prodigal.vx = 0;
+          let nudgedX = false;
+          if (totalDy === 0) {
+            for (let d = 1; d <= 6 && !nudgedX; d += 1) {
+              for (const sign of [-1, 1]) {
+                if (this.canOccupy(nextX, this.prodigal.y + sign * d)) {
+                  this.prodigal.x = nextX;
+                  this.prodigal.y += sign * Math.min(d, Math.max(0.8, Math.abs(stepDx)));
+                  nudgedX = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (!nudgedX) {
+            blockedX = true;
+            this.prodigal.vx = 0;
+          }
         }
       }
 
@@ -1714,8 +1729,23 @@ export class GameSim {
         if (this.canOccupy(this.prodigal.x, nextY)) {
           this.prodigal.y = nextY;
         } else {
-          blockedY = true;
-          this.prodigal.vy = 0;
+          let nudgedY = false;
+          if (totalDx === 0) {
+            for (let d = 1; d <= 6 && !nudgedY; d += 1) {
+              for (const sign of [-1, 1]) {
+                if (this.canOccupy(this.prodigal.x + sign * d, nextY)) {
+                  this.prodigal.y = nextY;
+                  this.prodigal.x += sign * Math.min(d, Math.max(0.8, Math.abs(stepDy)));
+                  nudgedY = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (!nudgedY) {
+            blockedY = true;
+            this.prodigal.vy = 0;
+          }
         }
       }
 

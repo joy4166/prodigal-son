@@ -156,11 +156,9 @@ async function main() {
     // Open Projector Dashboard subscriber early so it receives live updates
     const { page: pDash } = await openTab(`${baseUrl}/?dashboard=1`, VIEWPORTS.DASHBOARD_1280);
 
-    // 1. Phone Lobby Entry (390x844): Way Back Home logo, teamName input & Hall of Fame button
+    // 1. Phone Lobby Entry (390x844): Progressive v4.0 Zero-Reading 4-Mode Home Hub
     const roleSeed3p = 20260707;
     const { page: p1 } = await openTab(`${baseUrl}/?roleSeed=${roleSeed3p}`, VIEWPORTS.MOBILE_390);
-    await p1.fill('#nickname-input', '요한');
-    await p1.fill('#team-name-input', '은혜귀향1팀');
     await p1.waitForTimeout(180);
     saved.push(await saveMilestone(p1, '01-lobby-teamname-halloffame-390x844.png'));
 
@@ -173,6 +171,9 @@ async function main() {
     await c360Modal.close();
 
     // 3. 3P Cooperative Waiting Lobby (390x844): QR + single-row share buttons + Fisher-Yates STAGE_1_1 preview
+    await p1.click('#btn-mode-create');
+    await p1.fill('#nickname-input', '요한');
+    await p1.fill('#team-name-input', '은혜귀향1팀');
     await p1.click('#btn-create-coop');
     await p1.waitForFunction(() => Boolean(window.__GAME_STATE__?.roomCode));
     const roomCode = await p1.evaluate(() => window.__GAME_STATE__.roomCode);
@@ -223,6 +224,7 @@ async function main() {
         `${baseUrl}/?debugStage=${tugStage}&roleSeed=${seedIpad}`,
         VIEWPORTS.IPAD_PORTRAIT
       );
+      await pIpadP.click('#btn-mode-create');
       await pIpadP.fill('#nickname-input', '요한');
       await pIpadP.fill('#team-name-input', '은혜2');
       await pIpadP.click('#btn-create-coop');
@@ -259,18 +261,13 @@ async function main() {
       ]);
 
       const roomIpad = srv.roomManager.rooms.get(codeIpad);
-      // Position near bouncer_guard + timed_gate in STAGE_1_2 for rich gimmick visibility!
-      const guard = roomIpad.sim.entities.find((e) => e.type === 'bouncer_guard' && !e.hidden);
-      const tGate = roomIpad.sim.entities.find((e) => e.type === 'timed_gate');
-      if (tGate) {
-        tGate.openRemainingSec = 5.4;
+      // Position along main Stage 1 corridor showcasing golden footsteps & 2-col full-height dock!
+      const friend = roomIpad.sim.entities.find((e) => e.type === 'false_friend' && !e.hidden);
+      if (friend) {
+        roomIpad.sim.prodigal.x = friend.x + 48;
+        roomIpad.sim.prodigal.y = friend.y + 8;
       }
-      if (guard) {
-        guard.facing = 'right';
-        guard.visionAngleRad = 0;
-        roomIpad.sim.prodigal.x = guard.x + 56;
-        roomIpad.sim.prodigal.y = guard.y + 4;
-      }
+      await pIpadL.waitForFunction(() => (window.__GAME_STATE__?.footstepCount ?? 0) > 0);
 
       const leftPage = schedIpad[tugStage][0].includes('LEFT') ? pIpadP : pIpadL;
       const rightPage = leftPage === pIpadP ? pIpadL : pIpadP;
@@ -343,11 +340,13 @@ async function main() {
     const pig = room.sim.entities.find((e) => e.type === 'pig' && !e.hidden);
     if (pig) {
       pig.behavior = 'static';
-      pig.x = 616;
-      pig.y = 668;
+      pig.x = 240;
+      pig.y = 664;
+      room.sim.stats.hunger = 80;
       room.sim.prodigal.invuln = 0;
-      room.sim.prodigal.x = 606;
-      room.sim.prodigal.y = 668;
+      room.sim.prodigal.staggerSec = 0;
+      room.sim.prodigal.x = 232;
+      room.sim.prodigal.y = 664;
       stepSimSeconds(room.sim, 0.24);
       await p2.waitForFunction(() => (window.__GAME_STATE__?.prodigal?.z ?? 0) > 10);
     }
@@ -374,32 +373,22 @@ async function main() {
     );
     for (const pg of players3p) await pg.click('#btn-sync-confirm');
 
-    // 10. Stage 3-1 Sand Whirlwind 16fps Airlift + 24x24 Etched Dropzones + Wall Cacti
+    // 10. Stage 3-1 5-Tile Wide Canyon Wind, Perimeter Wall Cacti & Golden Footsteps
     await confirmBriefing('STAGE_3_1');
-    // Hold in sheltered spawn alcove while advancing play clock so no stale cactus popup overlaps
     for (let s = 0; s < 50; s += 1) {
       room.sim.prodigal.x = room.sim.spawn.x;
       room.sim.prodigal.y = room.sim.spawn.y;
       stepSimSeconds(room.sim, 1.0);
     }
-    await p3.waitForTimeout(950);
-    const ww = room.sim.entities.find((e) => e.type === 'sand_whirlwind');
-    const dz = room.sim.whirlwindDropZones?.[1] || room.sim.whirlwindDropZones?.[0];
-    if (ww) {
-      ww.phaseElapsed = 1.0; // active phase
-      if (dz) {
-        ww.x = dz.x + 48;
-        ww.y = dz.y + 24;
-      }
-      room.sim.prodigal.invuln = 0;
-      room.sim.prodigal.x = ww.x;
-      room.sim.prodigal.y = ww.y;
-      stepSimSeconds(room.sim, 0.36); // mid-air z ~ 52px!
-      await p3.waitForFunction(() => (window.__GAME_STATE__?.prodigal?.z ?? 0) > 20);
+    const cactus = room.sim.entities.find((e) => e.type === 'cactus' && !e.hidden);
+    if (cactus) {
+      room.sim.prodigal.x = Math.max(room.sim.spawn.x, cactus.x - 24);
+      room.sim.prodigal.y = cactus.y;
+      stepSimSeconds(room.sim, 0.4);
     }
-    await p3.waitForTimeout(120);
+    await p3.waitForFunction(() => (window.__GAME_STATE__?.footstepCount ?? 0) > 0);
+    await p3.waitForTimeout(240);
     saved.push(await saveMilestone(p3, '10-stage3-1-whirlwind-dropzones-cacti-390x844.png'));
-    stepSimSeconds(room.sim, 1.2);
     room.sim.prodigal.x = room.sim.goal.x;
     room.sim.prodigal.y = room.sim.goal.y;
     stepSimSeconds(room.sim, 0.2);
@@ -421,6 +410,7 @@ async function main() {
         `${baseUrl}/?debugStage=STAGE_4_1`,
         VIEWPORTS.MOBILE_360
       );
+      await p360Host.click('#btn-mode-create');
       await p360Host.fill('#nickname-input', '돌아온탕자님');
       await p360Host.fill('#team-name-input', '소망청년4인조');
       await p360Host.click('#btn-create-coop');

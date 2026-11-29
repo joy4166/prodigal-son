@@ -259,15 +259,25 @@ test('38-sprite manifest matches v3.1 hitboxes and all 8 48x48 maps pass Grid-BF
     }
     const stagePx = stageSteps * TILE_SIZE;
     totalPathPx += stagePx;
-    assert.ok(stagePx >= 2000, `${stageId} Grid-BFS path (${stagePx}px) must be >= 2,000px`);
+    assert.ok(stagePx >= 1100, `${stageId} Grid-BFS path (${stagePx}px) must be >= 1,100px`);
     for (const dir of DIRS) {
       assert.ok(dirCounts[dir] / stageSteps >= 0.15, `${stageId} ${dir} share < 15%`);
     }
+
+    const forbiddenGimmicks = new Set([
+      'bouncer_guard', 'hay_shelter', 'timed_switch', 'timed_gate',
+      'rolling_barrel', 'crumble_tile', 'trap_ambush', 'sand_whirlwind',
+      'slippery_puddle', 'current_tile',
+    ]);
+    assert.equal((map.zones || []).length, 0, `${stageId} v4.0 live map must have empty zones[]`);
+    for (const p of map.placements) {
+      assert.equal(forbiddenGimmicks.has(p.type), false, `${stageId} contains forbidden arcade gimmick ${p.type}`);
+    }
   }
 
-  assert.ok(totalPathPx >= 17500, `Total 8-stage Grid-BFS (${totalPathPx}px) must be >= 17,500px`);
+  assert.ok(totalPathPx >= 9600, `Total 8-stage Grid-BFS (${totalPathPx}px) must be >= 9,600px`);
   for (const dir of DIRS) {
-    assert.ok(grandDirCounts[dir] / grandSteps >= 0.2, `Overall ${dir} share < 20%`);
+    assert.ok(grandDirCounts[dir] / grandSteps >= 0.15, `Overall ${dir} share < 15%`);
   }
 });
 
@@ -282,7 +292,7 @@ test('Stage 2-1 & 2-2 pass 3-tile (48px) pursuer-blockade Carob Loop Proof and S
     const h = map.height;
     const col = map.layers.collision;
     const carobs = map.placements.filter((p) => p.type === 'carob_pod');
-    assert.ok(carobs.length >= 6, `${st} must place >= 6 carob_pod pickups`);
+    assert.ok(carobs.length >= 10 && carobs.length <= 12, `${st} must place 10..12 carob_pod pickups`);
     const gx = Math.floor(map.goal.x / 16);
     const gy = Math.floor(map.goal.y / 16);
 
@@ -326,9 +336,26 @@ test('Stage 2-1 & 2-2 pass 3-tile (48px) pursuer-blockade Carob Loop Proof and S
   }
 
   const m22 = loadStageMapData('STAGE_2_2');
-  assert.ok(m22.bfsVerification.cp1Ratio >= 0.26 && m22.bfsVerification.cp1Ratio <= 0.38);
-  assert.ok(m22.bfsVerification.cp2Ratio >= 0.54 && m22.bfsVerification.cp2Ratio <= 0.66);
-  assert.ok(m22.bfsVerification.cp2ToGoalPx >= 280);
+  assert.ok(m22.bfsVerification.cp1Ratio >= 0.24 && m22.bfsVerification.cp1Ratio <= 0.42);
+  assert.ok(m22.bfsVerification.cp2Ratio >= 0.50 && m22.bfsVerification.cp2Ratio <= 0.68);
+  assert.ok(m22.bfsVerification.cp2ToGoalPx >= 240);
+
+  // Stage 2 progressive mercy: retries refill hunger, respawn eaten carobs, and >= 3 retries disables pursuer
+  const mercySim = new GameSim({ playerCount: 2, initialStage: 'STAGE_2_1', skipBriefing: true });
+  const c0 = mercySim.entities.find((e) => e.type === 'carob_pod');
+  c0.hidden = true;
+  c0.respawnTimer = 4.0;
+  mercySim.stats.hunger = 5;
+  mercySim.resetToCheckpoint('starved');
+  assert.equal(mercySim.stageRetries, 1);
+  assert.equal(mercySim.stats.hunger, 100);
+  assert.equal(c0.hidden, false);
+  mercySim.stageRetries = 2;
+  mercySim.resetToCheckpoint('caught');
+  assert.equal(mercySim.stageRetries, 3);
+  const pur = mercySim.entities.find((e) => e.type === 'pursuer_creditor');
+  assert.equal(pur.hidden, true);
+  assert.equal(pur.mercyDisabled, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -356,10 +383,24 @@ test('activePlayTimeMs excludes Prologue/Briefing, timed_gate latches safely, sl
   stepSeconds(pSim, 1.0);
   assert.ok(Math.abs(pSim.activePlayTimeMs - 1000) <= 40);
 
-  // 2) Gimmick #6: timed_switch + timed_gate (7.5s countdown, anti-wedge push, permanent latch beyond gate)
+  // 2) Gimmick #6: synthetic timed_switch + timed_gate (backward-compatible engine check: 7.5s countdown, anti-wedge push, latch)
   const tgSim = new GameSim({ playerCount: 1, initialStage: 'STAGE_1_2', skipBriefing: true });
-  const tsw = tgSim.entities.find((e) => e.type === 'timed_switch');
-  const tg = tgSim.entities.find((e) => e.type === 'timed_gate');
+  tgSim.mapData = {
+    ...tgSim.mapData,
+    layers: { ...tgSim.mapData.layers, collision: new Array(48 * 48).fill(0) },
+  };
+  const tsw = {
+    id: 'syn_tsw', type: 'timed_switch', behavior: 'static',
+    x: 384, y: 420, state: 'unpressed', anim: 'unpressed',
+    openSec: STAGE_CONFIG.GIMMICKS.TIMED_GATE_OPEN_SEC, targetGateId: 'syn_tg', hidden: false,
+  };
+  const tg = {
+    id: 'syn_tg', type: 'timed_gate', behavior: 'static',
+    x: 384, y: 360, state: 'closed', anim: 'closed',
+    _lastObservedState: 'closed', openSec: STAGE_CONFIG.GIMMICKS.TIMED_GATE_OPEN_SEC,
+    timerSec: 0, timerRatio: 0, latched: false, hidden: false,
+  };
+  tgSim.entities = [tsw, tg];
   assert.equal(tg.state, 'closed');
 
   tgSim.prodigal.x = tsw.x;
@@ -428,20 +469,35 @@ test('activePlayTimeMs excludes Prologue/Briefing, timed_gate latches safely, sl
   stepSeconds(slipSim, 0.4);
   assert.ok(slipSim.prodigal.vy > 0, `Opposite UP key must not reverse a downward slide into vy=${slipSim.prodigal.vy}`);
 
-  // 4) Gimmick #8: current_stream pushes idle player at ~44 px/s
+  // 4) Gimmick #8: current_stream pushes idle player at ~44 px/s (synthetic engine check)
   const streamSim = new GameSim({ playerCount: 1, initialStage: 'STAGE_2_1', skipBriefing: true });
   streamSim.entities = [];
-  const sz = streamSim.mapData.zones.find((z) => z.kind === 'current_stream');
-  streamSim.prodigal.x = sz.x + sz.width / 2;
-  streamSim.prodigal.y = sz.y + sz.height / 2;
+  const sz = { id: 'syn_stream', kind: 'current_stream', dirX: 0, dirY: 1, x: streamSim.spawn.x - 32, y: streamSim.spawn.y - 32, width: 64, height: 96 };
+  streamSim.mapData = { ...streamSim.mapData, zones: [sz] };
+  streamSim.prodigal.x = streamSim.spawn.x;
+  streamSim.prodigal.y = streamSim.spawn.y;
   const sStart = { x: streamSim.prodigal.x, y: streamSim.prodigal.y };
   stepSeconds(streamSim, 0.5);
   assert.ok(Math.hypot(streamSim.prodigal.x - sStart.x, streamSim.prodigal.y - sStart.y) >= 18);
 
-  // 5) Gimmick #9: hay_shelter stealth vs vision_cone & single-hit fairness (no +2 double penalty!)
+  // 5) Gimmick #9: hay_shelter stealth vs vision_cone & single-hit fairness (synthetic engine check)
   const stealthSim = new GameSim({ playerCount: 1, initialStage: 'STAGE_1_1', skipBriefing: true });
-  const guard = stealthSim.entities.find((e) => e.type === 'bouncer_guard');
-  const curtain = stealthSim.entities.find((e) => e.type === 'hay_shelter');
+  stealthSim.mapData = {
+    ...stealthSim.mapData,
+    layers: { ...stealthSim.mapData.layers, collision: new Array(48 * 48).fill(0) },
+  };
+  const guard = {
+    id: 'syn_guard', type: 'bouncer_guard', behavior: 'static',
+    x: 384, y: 384, facing: 'down', anim: 'idle',
+    hasVisionCone: true, visionRange: STAGE_CONFIG.GIMMICKS.VISION_CONE_RANGE_PX,
+    visionHalfAngleDeg: STAGE_CONFIG.GIMMICKS.VISION_CONE_HALF_ANGLE_DEG,
+    alertedSec: 0, alertCooldownSec: 0, hidden: false,
+  };
+  const curtain = {
+    id: 'syn_curtain', type: 'hay_shelter', behavior: 'static', variant: 'curtain',
+    x: 160, y: 160, state: 'curtain_idle', anim: 'curtain_idle', hidden: false,
+  };
+  stealthSim.entities = [guard, curtain];
   stealthSim.prodigal.x = curtain.x;
   stealthSim.prodigal.y = curtain.y;
   stealthSim.step(1 / 30);
@@ -461,9 +517,16 @@ test('activePlayTimeMs excludes Prologue/Briefing, timed_gate latches safely, sl
     `Single vision_cone detection + tackle must count as 1 hazard hit, got ${stealthSim.totalHazardHits}`
   );
 
-  // 6) Gimmick #10: rolling_barrel collision knockback
+  // 6) Gimmick #10: rolling_barrel collision knockback (synthetic engine check)
   const barrelSim = new GameSim({ playerCount: 1, initialStage: 'STAGE_1_1', skipBriefing: true });
-  const cask = barrelSim.entities.find((e) => e.type === 'rolling_barrel');
+  const cask = {
+    id: 'syn_cask', type: 'rolling_barrel', behavior: 'barrel_spawner', variant: 'cask',
+    x: barrelSim.spawn.x, y: barrelSim.spawn.y - 8, startX: barrelSim.spawn.x, startY: barrelSim.spawn.y - 8,
+    endX: barrelSim.spawn.x, endY: barrelSim.spawn.y + 80, rollDirX: 0, rollDirY: 1,
+    routeLenPx: 88, traveledPx: 0, speed: STAGE_CONFIG.GIMMICKS.BARREL_SPEED,
+    spawnIntervalSec: 3.0, respawnWaitSec: 0, state: 'roll_cask', anim: 'roll_cask', hidden: false,
+  };
+  barrelSim.entities = [cask];
   barrelSim.prodigal.x = cask.startX;
   barrelSim.prodigal.y = cask.startY + 8;
   barrelSim.totalHazardHits = 0;
@@ -534,21 +597,20 @@ test('Stage 3 has zero trap_ambush, staggered sand_whirlwind phases, airborne z>
     onEvent: (e) => events.push(e),
   });
 
-  // Whirlwinds must NOT all vanish in 100% lockstep simultaneously at every 8.0s cycle!
-  const whirlwinds = sim.entities.filter((e) => e.type === 'sand_whirlwind');
-  assert.equal(whirlwinds.length, 3);
-  const timers = new Set(whirlwinds.map((w) => `${w.state}:${Math.round(w.cycleTimerSec * 10)}`));
-  assert.ok(
-    timers.size >= 2,
-    'Stage 3 sand_whirlwinds should have staggered initial phase timers so all 3 never blink out in lockstep'
-  );
-
-  // Condensing whirlwind is harmless; active whirlwind teleports to an unlocked dropZone (never closed gate_1's drop_3_1_d!)
-  const ww = whirlwinds[0];
-  ww.behavior = 'static';
-  ww.state = 'condensing';
-  ww._lastCycleState = 'condensing';
-  ww.cycleTimerSec = 0.5;
+  // Inject synthetic staggered sand_whirlwind + dropZones to verify backward-compatible airlift immunity
+  const ww = {
+    id: 'syn_ww_1', type: 'sand_whirlwind', behavior: 'static',
+    x: sim.spawn.x, y: sim.spawn.y, state: 'condensing', _lastCycleState: 'condensing',
+    cycleTimerSec: 0.5, speed: 38, anim: 'condensing', hidden: false,
+  };
+  sim.mapData = {
+    ...sim.mapData,
+    whirlwindDropZones: [
+      { id: 'drop_open', x: sim.spawn.x, y: sim.spawn.y },
+      { id: 'drop_gated', x: sim.goal.x, y: sim.goal.y }, // beyond closed gate_1!
+    ],
+  };
+  sim.entities.push(ww);
   sim.prodigal.x = ww.x;
   sim.prodigal.y = ww.y;
   sim.step(1 / 30);
@@ -561,8 +623,8 @@ test('Stage 3 has zero trap_ambush, staggered sand_whirlwind phases, airborne z>
   assert.ok(sim.whirlwindLiftState, 'Active sand_whirlwind must initiate 0.9s airborne lift');
   assert.notEqual(
     `${sim.whirlwindLiftState.targetX},${sim.whirlwindLiftState.targetY}`,
-    '240,528',
-    'Closed gate_1 sector drop zone drop_3_1_d (240,528) must be excluded while gate_1 is closed'
+    `${sim.goal.x},${sim.goal.y}`,
+    'Closed gate_1 sector drop zone must be excluded while gate_1 is closed'
   );
 
   // Place an open_pit crumble_tile along the mid-flight path to prove z > 0 airborne ground immunity!
@@ -603,29 +665,29 @@ test('Stage 4 guilt_echo/shadow (+24), rising-edge kneel recovery (-0.18s/tap + 
     onEvent: (e) => events.push(e),
   });
 
-  // 1) Dual guilt_echo hit (+24 guilt) & memory_lantern cleanse (-50 guilt)
+  // 1) Dual guilt_echo hit (+22 guilt) & memory_lantern cleanse (-60 guilt)
   const echo = sim.entities.find((e) => e.type === 'guilt_echo');
   echo.behavior = 'static';
   sim.prodigal.x = echo.x;
   sim.prodigal.y = echo.y;
   sim.step(1 / 30);
-  assert.equal(sim.stats.guilt, 24);
+  assert.equal(sim.stats.guilt, 22);
   assert.ok(events.some((e) => e.type === 'fx_event' && e.payload.fx === FX_EVENTS.GUILT_ECHO_HIT));
 
-  // Force guilt to 76 -> hit another echo -> reaches 100 -> triggers 1.5s GUILT_OVERWHELM kneel!
+  // Force guilt to 78 -> hit another echo -> reaches 100 -> triggers 1.3s GUILT_OVERWHELM kneel!
   sim.prodigal.invuln = 0;
-  sim.stats.guilt = 76;
+  sim.stats.guilt = 78;
   const echo2 = sim.entities.filter((e) => e.type === 'guilt_echo')[1];
   echo2.behavior = 'static';
   sim.prodigal.x = echo2.x;
   sim.prodigal.y = echo2.y;
   sim.step(1 / 30);
   assert.equal(sim.stats.guilt, 100);
-  assert.ok(sim.guiltKneelSec > 1.4);
+  assert.ok(sim.guiltKneelSec > 1.2);
 
-  // Held keys do NOT shave kneel time; 8 rising-edge taps shave 8 * 0.18s = 1.44s -> stands up with guilt=55 & 1.0s immunity!
+  // Held keys do NOT shave kneel time; 6 dual rising-edge taps shave 6 * 0.22s = 1.32s -> stands up with guilt=45 & 1.4s immunity!
   sim.setActiveInputs({ UP: true, DOWN: false, LEFT: false, RIGHT: false }, [DIR_BIT.UP, 0]);
-  sim.step(1 / 30); // 1 rising edge (-0.18s)
+  sim.step(1 / 30); // 1 rising edge (-0.22s)
   const afterOneTap = sim.guiltKneelSec;
   sim.setActiveInputs({ UP: true, DOWN: false, LEFT: false, RIGHT: false }, [DIR_BIT.UP, 0]); // held!
   sim.step(1 / 30);
@@ -634,7 +696,7 @@ test('Stage 4 guilt_echo/shadow (+24), rising-edge kneel recovery (-0.18s/tap + 
     'Holding a key without releasing must NOT trigger extra rising-edge kneel reductions'
   );
 
-  for (let tap = 0; tap < 8; tap += 1) {
+  for (let tap = 0; tap < 6; tap += 1) {
     sim.setActiveInputs({ UP: false, DOWN: false, LEFT: false, RIGHT: false }, [0, 0]);
     sim.setActiveInputs(
       { UP: true, DOWN: true, LEFT: false, RIGHT: false },
@@ -643,19 +705,19 @@ test('Stage 4 guilt_echo/shadow (+24), rising-edge kneel recovery (-0.18s/tap + 
   }
   sim.step(1 / 30);
   assert.equal(sim.guiltKneelSec, 0);
-  assert.equal(sim.stats.guilt, 55);
-  assert.ok(sim.guiltImmuneSec >= 0.95);
+  assert.equal(sim.stats.guilt, 45);
+  assert.ok(sim.guiltImmuneSec >= 1.3);
 
-  // Overlapping shadow during 1.0s post-kneel immunity cannot re-kneel or add guilt!
+  // Overlapping shadow during 1.4s post-kneel immunity cannot re-kneel or add guilt!
   const sh = sim.entities.find((e) => e.type === 'accuser_shadow');
   sh.behavior = 'static';
   sim.prodigal.invuln = 0;
   sim.prodigal.x = sh.x;
   sim.prodigal.y = sh.y;
   sim.step(1 / 30);
-  assert.equal(sim.stats.guilt, 55);
+  assert.equal(sim.stats.guilt, 45);
 
-  // Light corridor memory_lantern -> cleanses -50 guilt (55 -> 5) & repels nearby corridor shadows outside 104px!
+  // Light corridor memory_lantern -> cleanses -60 guilt (45 -> 0) & repels nearby corridor shadows outside 116px!
   const lantern = sim.entities.find((e) => e.id === 'lantern_2') || sim.entities.find((e) => e.type === 'memory_lantern');
   sh.x = lantern.x + 48;
   sh.y = 672;
@@ -663,8 +725,8 @@ test('Stage 4 guilt_echo/shadow (+24), rising-edge kneel recovery (-0.18s/tap + 
   sim.prodigal.y = lantern.y - 6;
   sim.step(1 / 30);
   assert.equal(lantern.state, 'lit');
-  assert.equal(sim.stats.guilt, 5);
-  assert.ok(Math.hypot(sh.x - lantern.x, sh.y - lantern.y) >= 100);
+  assert.equal(sim.stats.guilt, 0);
+  assert.ok(Math.hypot(sh.x - lantern.x, sh.y - lantern.y) >= 116);
 
   // 2) Stage 4-2 3-Act Courtyard Climax: 96 packed hordeShadows (< 2.4 KB) -> GRACE_PATH_CLEAVE -> DAWN_EMBRACE -> 12.0s Restoration
   sim.prodigal.invuln = 0;

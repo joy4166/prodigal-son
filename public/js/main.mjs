@@ -751,7 +751,19 @@ function updateStageBriefingOverlay() {
 
   if (el.briefingRoleStatus) {
     const pCount = Math.max(1, state.players.length || 1);
-    const roleChanged = Boolean(didRoleChangeForStage(state.stage, pCount));
+    const stIdx = ARCADE_STAGES.indexOf(state.stage);
+    let roleChanged = false;
+    if (stIdx > 0 && pCount > 1) {
+      const prevStageDirs = getAssignedDirections(
+        pCount,
+        ARCADE_STAGES[stIdx - 1],
+        state.slotIndex,
+        state.roleSeed
+      );
+      const prevKey = [...prevStageDirs].sort().join(',');
+      const curKey = [...state.effectiveDirs].sort().join(',');
+      roleChanged = Boolean(didRoleChangeForStage(state.stage, pCount)) && prevKey !== curKey;
+    }
     el.briefingRoleStatus.classList.remove('is-changed', 'is-kept');
     if (state.stage === 'STAGE_1_1' || pCount <= 1) {
       el.briefingRoleStatus.textContent = '이번 장 내 화살표';
@@ -949,9 +961,6 @@ function computeHudGoalText() {
   if ((state.prodigal?.guiltKneelMs || 0) > 0) {
     return '화살표를 연타해 일어나세요!';
   }
-  if (state.waypoint?.kind === 'switch') {
-    return '노란 발판 밟아 문을 여세요!';
-  }
   if (state.stage.startsWith('STAGE_2') && (state.stats?.hunger ?? 100) <= 55) {
     return '길 위 열매를 먹으며 가세요!';
   }
@@ -960,6 +969,9 @@ function computeHudGoalText() {
   }
   if (state.stage.startsWith('STAGE_3') && state.stats?.windWarnDir) {
     return '바람 바뀜! 가시를 피하세요!';
+  }
+  if (state.waypoint?.kind === 'switch') {
+    return '노란 발판 밟아 문을 여세요!';
   }
   if (state.stage === 'STAGE_1_2' && state.waypoint?.kind === 'goal') {
     return '북쪽 황금 왕좌로 나아가세요!';
@@ -983,6 +995,7 @@ function updateTopHud(nowMs = performance.now()) {
   }
   if (el.screenGame) {
     el.screenGame.classList.toggle('is-arcade-focus', isArcade);
+    el.screenGame.classList.toggle('is-comic-mode', !isArcade);
   }
 
   el.hudRoomBadge.textContent = state.roomCode || '----';
@@ -992,7 +1005,11 @@ function updateTopHud(nowMs = performance.now()) {
   const meta = STAGE_META[state.stage] || STAGE_META.PROLOGUE;
   el.hudStageTitle.textContent = isArcade
     ? `${state.stage.replace('STAGE_', '').replace('_', '-')}장`
-    : meta.title;
+    : state.stage === 'PROLOGUE'
+      ? '프롤로그'
+      : state.stage === 'EPILOGUE'
+        ? '에필로그'
+        : meta.title;
 
   state.hudGoalText = computeHudGoalText();
   if (el.hudGoalBanner) {
@@ -1258,8 +1275,12 @@ function updateWorldPopupsDom() {
   if (
     pops.length === 0 ||
     !ARCADE_STAGES.includes(state.stage) ||
-    state.phase === 'STAGE_BRIEFING'
+    state.phase !== 'PLAYING'
   ) {
+    if (state.phase !== 'PLAYING') {
+      worldRenderer.popups = [];
+      worldRenderer.activePopups = [];
+    }
     el.worldPopupsLayer.hidden = true;
     return;
   }
@@ -1403,6 +1424,9 @@ function renderFrame(nowMs) {
       }
     } else if (ARCADE_STAGES.includes(state.stage)) {
       worldRenderer.render(state, nowMs);
+      if (window.__GAME_STATE__) {
+        window.__GAME_STATE__.footstepCount = Number(worldRenderer.lastFootstepCount || 0);
+      }
       updateGuiltTagsDom();
       updateWorldPopupsDom();
       updateWorldBubblePosition(nowMs);

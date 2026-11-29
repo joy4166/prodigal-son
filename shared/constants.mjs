@@ -615,10 +615,21 @@ export function isSameRoleAssignment(prev, next, playerCount) {
   return true;
 }
 
+export function isStrictPerSlotDerangement(prev, next, playerCount) {
+  if (!prev || !next) return true;
+  if (playerCount <= 1) return true;
+  for (let s = 0; s < playerCount; s += 1) {
+    const a = (prev[s] || []).slice().sort().join(',');
+    const b = (next[s] || []).slice().sort().join(',');
+    if (a === b) return false;
+  }
+  return true;
+}
+
 /**
  * 룸 단위 roleSeed 기반 4챕터(1장·2장·3장·4장) 결정론적 Fisher-Yates 방향 스케줄 산출 (MASTER_PLAN.md v4.0 §4.1)
  * - 같은 장 내 세부 스테이지(1-1==1-2, 2-1==2-2, 3-1==3-2, 4-1==4-2)는 동일한 방향키를 유지
- * - 큰 장(Chapter 0->1->2->3) 전환 시에만 직전 장과 중복 없이 새로 셔플하여 길이 8 배열 반환
+ * - 큰 장(Chapter 0->1->2->3) 전환 시에는 모든 슬롯 s의 화살표가 실제로 바뀌는 완전 교란(derangement) 배정
  */
 export function computeStageRoleSchedule(playerCount, roleSeed = DEFAULT_ROLE_SEED) {
   const count = Math.max(1, Math.min(PLAYER_LIMITS.MAX_PLAYERS, Number(playerCount) || 1));
@@ -635,8 +646,9 @@ export function computeStageRoleSchedule(playerCount, roleSeed = DEFAULT_ROLE_SE
 
     const prevChapter = schedule.length > 0 ? schedule[schedule.length - 1] : null;
     let chosen = null;
+    let fallbackCandidate = null;
 
-    for (let attempt = 0; attempt < 64; attempt += 1) {
+    for (let attempt = 0; attempt < 128; attempt += 1) {
       let candidate = {};
       if (count === 2) {
         const shuffled = fisherYatesDirs(rng);
@@ -664,14 +676,16 @@ export function computeStageRoleSchedule(playerCount, roleSeed = DEFAULT_ROLE_SE
         }
       }
 
-      if (!isSameRoleAssignment(prevChapter, candidate, count)) {
+      if (!prevChapter || isStrictPerSlotDerangement(prevChapter, candidate, count)) {
         chosen = Object.freeze(candidate);
         break;
       }
-      chosen = Object.freeze(candidate);
+      if (!fallbackCandidate && !isSameRoleAssignment(prevChapter, candidate, count)) {
+        fallbackCandidate = Object.freeze(candidate);
+      }
     }
 
-    schedule.push(chosen, chosen);
+    schedule.push(chosen || fallbackCandidate, chosen || fallbackCandidate);
   }
 
   return Object.freeze(schedule.slice(0, ARCADE_STAGES.length));

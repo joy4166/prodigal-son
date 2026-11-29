@@ -1,12 +1,13 @@
 {
   "name": "return-of-the-prodigal",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "private": true,
-  "description": "Way Back Home — 돌아온 탕자: 함께 집으로 (v3.0 2~4P cooperative 2D NDS-style pixel mobile/tablet web arcade game)",
+  "description": "Way Back Home — 돌아온 탕자: 함께 집으로 (v4.0 Youth Retreat Edition: 4-mode lobby, center-lane golden footsteps, 4-chapter role derangement & Stage 2 mercy)",
   "type": "module",
   "scripts": {
     "start": "node server/index.mjs",
     "test": "node --test tests/room-and-roles.test.mjs tests/stage-mechanics.test.mjs",
+    "test:kids": "node scripts/playtest-4kids-sim.mjs",
     "test:e2e": "node --test tests/e2e-coop.test.mjs",
     "test:load": "node scripts/load-test-200p.mjs",
     "gen:sprites": "node scripts/generate-sprites.mjs",

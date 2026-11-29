@@ -46,12 +46,14 @@ import {
   computeSplitPadAssignment,
   computeStageRoleSchedule,
   decodeDirsBitmask,
+  didRoleChangeForStage,
   encodeDirsBitmask,
   getAssignedDirections,
   getEffectiveDirections,
   getRoleDirections,
   getWorldAABB,
   isSameRoleAssignment,
+  isStrictPerSlotDerangement,
   normalizeStageId,
   withSubjectParticle,
 } from '../shared/constants.mjs';
@@ -218,13 +220,13 @@ test('v3.1 constants, 35 entity hitboxes, DIR_BIT masks, adaptive tablet split p
   assert.equal(computeSplitPadAssignment(['LEFT', 'UP', 'RIGHT']).left.length, 2);
   assert.equal(computeSplitPadAssignment(['LEFT', 'UP', 'RIGHT']).right.length, 1);
 
-  // Stage briefings line-length <= 26 chars & zero U+26A0 / emoji check
+  // Stage briefings single-line <= 18 chars & zero U+26A0 / emoji check (v4.0 kid-first readability)
   for (const st of ARCADE_STAGES) {
     const b = STAGE_BRIEFINGS[st];
+    assert.ok(!b.objective.includes('\n') && !b.warning.includes('\n'), `${st} briefing must be 1 line`);
     assert.ok(!b.objective.includes('\u26A0') && !b.warning.includes('\u26A0'));
-    for (const line of [...b.objective.split('\n'), ...b.warning.split('\n')]) {
-      assert.ok([...line].length <= 26, `${st} briefing line exceeds 26 chars: "${line}"`);
-    }
+    assert.ok([...b.objective].length <= 18, `${st} objective exceeds 18 chars: "${b.objective}"`);
+    assert.ok([...b.warning].length <= 18, `${st} warning exceeds 18 chars: "${b.warning}"`);
   }
 
   const boxA = getWorldAABB(384, 500, PLAYER_HITBOX);
@@ -256,17 +258,18 @@ test('withSubjectParticle handles Korean batchim, honorifics (님/장/팀), digi
   assert.equal(withSubjectParticle(''), '방장이');
 });
 
-test('Stage 1 debt, Stage 2 hunger speed, and Stage 4 guilt speed curves match v3.1 spec', () => {
+test('Stage 1 debt, Stage 2 hunger speed, and Stage 4 guilt speed curves match v4.0 spec', () => {
   assert.equal(STAGE_CONFIG.INITIAL_WEALTH, 100_000_000);
   assert.equal(calculateStage1DebtDrain(0), 4_500_000);
-  assert.equal(STAGE_CONFIG.STAGE_2.PURSUER_SPEED, 55);
-  assert.equal(STAGE_CONFIG.STAGE_3.SANDSTORM_PUSH_SPEED, 35);
+  assert.equal(STAGE_CONFIG.STAGE_2.PURSUER_SPEED, 40);
+  assert.equal(STAGE_CONFIG.STAGE_2.HUNGER_DRAIN_PER_SEC, 2.6);
+  assert.equal(STAGE_CONFIG.STAGE_3.SANDSTORM_PUSH_SPEED, 24);
   assert.equal(calculateStage2SpeedMultiplier(100), 1.0);
-  assert.equal(calculateStage2SpeedMultiplier(0), 0.38);
+  assert.equal(calculateStage2SpeedMultiplier(0), 0.72);
 
   assert.equal(calculateStage4GuiltSpeedMultiplier(0), 1.0);
-  assert.ok(Math.abs(calculateStage4GuiltSpeedMultiplier(50) - 0.84) < 1e-9);
-  assert.equal(calculateStage4GuiltSpeedMultiplier(100), 0.68);
+  assert.ok(Math.abs(calculateStage4GuiltSpeedMultiplier(50) - 0.875) < 1e-9);
+  assert.equal(calculateStage4GuiltSpeedMultiplier(100), 0.75);
 });
 
 // ---------------------------------------------------------------------------
@@ -300,19 +303,21 @@ test('computeStageRoleSchedule enforces deterministic Fisher-Yates variety, sort
     assert.equal(s1.length, 8);
     assert.deepEqual(s1[0][0], ['UP', 'DOWN', 'LEFT', 'RIGHT']);
 
-    // 2P Coop: all 6 2-dir subsets appear, union=4, 0 consecutive repeats
+    // 2P Coop: all 6 2-dir subsets appear, union=4, same within chapters (0==1, 2==3, 4==5, 6==7), 0 chapter repeats
     const s2 = computeStageRoleSchedule(2, seed);
     seen2PSubsets.add(s2[0][0].slice().sort().join(','));
     for (let i = 0; i < 8; i += 1) {
       assert.equal(s2[i][0].length, 2);
       assert.equal(s2[i][1].length, 2);
       assert.equal(new Set([...s2[i][0], ...s2[i][1]]).size, 4);
-      if (i > 0) {
-        assert.equal(isSameRoleAssignment(s2[i - 1], s2[i], 2), false, `2P consecutive repeat at seed=${seed} idx=${i}`);
+      if (i % 2 === 1) {
+        assert.equal(isSameRoleAssignment(s2[i - 1], s2[i], 2), true, `2P within-chapter mismatch at seed=${seed} idx=${i}`);
+      } else if (i > 0) {
+        assert.equal(isStrictPerSlotDerangement(s2[i - 1], s2[i], 2), true, `2P chapter derangement failed at seed=${seed} idx=${i}`);
       }
     }
 
-    // 3P Coop: random dual-key slot (0, 1, 2 all appear), union=4, 0 consecutive repeats
+    // 3P Coop: random dual-key slot (0, 1, 2 all appear), union=4, same within chapters, 0 chapter repeats
     const s3 = computeStageRoleSchedule(3, seed);
     for (let s = 0; s < 3; s += 1) {
       if (s3[0][s].length === 2) seen3PDualSlots.add(s);
@@ -321,21 +326,33 @@ test('computeStageRoleSchedule enforces deterministic Fisher-Yates variety, sort
       const lengths = [s3[i][0].length, s3[i][1].length, s3[i][2].length].sort();
       assert.deepEqual(lengths, [1, 1, 2]);
       assert.equal(new Set([...s3[i][0], ...s3[i][1], ...s3[i][2]]).size, 4);
-      if (i > 0) {
-        assert.equal(isSameRoleAssignment(s3[i - 1], s3[i], 3), false, `3P consecutive repeat at seed=${seed} idx=${i}`);
+      if (i % 2 === 1) {
+        assert.equal(isSameRoleAssignment(s3[i - 1], s3[i], 3), true, `3P within-chapter mismatch at seed=${seed} idx=${i}`);
+      } else if (i > 0) {
+        assert.equal(isStrictPerSlotDerangement(s3[i - 1], s3[i], 3), true, `3P chapter derangement failed at seed=${seed} idx=${i}`);
       }
     }
 
-    // 4P Coop: 1 dir/slot, >12 distinct permutations across seeds, 0 consecutive repeats
+    // 4P Coop: 1 dir/slot, >12 distinct permutations across seeds, same within chapters, 0 chapter repeats
     const s4 = computeStageRoleSchedule(4, seed);
     seen4PPermutations.add(`${s4[0][0][0]}-${s4[0][1][0]}-${s4[0][2][0]}-${s4[0][3][0]}`);
     for (let i = 0; i < 8; i += 1) {
       assert.equal(new Set([s4[i][0][0], s4[i][1][0], s4[i][2][0], s4[i][3][0]]).size, 4);
-      if (i > 0) {
-        assert.equal(isSameRoleAssignment(s4[i - 1], s4[i], 4), false, `4P consecutive repeat at seed=${seed} idx=${i}`);
+      if (i % 2 === 1) {
+        assert.equal(isSameRoleAssignment(s4[i - 1], s4[i], 4), true, `4P within-chapter mismatch at seed=${seed} idx=${i}`);
+      } else if (i > 0) {
+        assert.equal(isStrictPerSlotDerangement(s4[i - 1], s4[i], 4), true, `4P chapter derangement failed at seed=${seed} idx=${i}`);
       }
     }
   }
+
+  assert.equal(didRoleChangeForStage('STAGE_1_1', 3), false);
+  assert.equal(didRoleChangeForStage('STAGE_1_2', 3), false);
+  assert.equal(didRoleChangeForStage('STAGE_2_1', 3), true);
+  assert.equal(didRoleChangeForStage('STAGE_2_2', 3), false);
+  assert.equal(didRoleChangeForStage('STAGE_3_1', 3), true);
+  assert.equal(didRoleChangeForStage('STAGE_4_1', 3), true);
+  assert.equal(didRoleChangeForStage('STAGE_2_1', 1), false);
 
   assert.equal(seen2PSubsets.size, 6, '2P Fisher-Yates must generate all 6 possible 2-direction subsets');
   assert.deepEqual([...seen3PDualSlots].sort(), [0, 1, 2], '3P Fisher-Yates must assign dual-key across all 3 slots');

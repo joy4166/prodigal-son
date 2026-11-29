@@ -37,6 +37,7 @@ import {
   calculateStage2SpeedMultiplier,
   calculateStage4GuiltSpeedMultiplier,
   createMulberry32,
+  didRoleChangeForStage,
   encodeDirsBitmask,
   getWorldAABB,
   normalizePromptId,
@@ -139,146 +140,146 @@ const EPILOGUE_STEPS = Object.freeze([
   Object.freeze({ cutIndex: 3, promptId: PROMPT_IDS.EPILOGUE_COMPLETE }),
 ]);
 
-// NARRATIVE_SCRIPT.md v3.1 §3.1–3.4 stage opening lines
+// NARRATIVE_SCRIPT.md v4.0 §4 stage opening, switch, carob, mirage & shadow lines (<= 2 lines, <= 24 chars/line)
 const STAGE_START_LINES = Object.freeze({
   STAGE_1_1: Object.freeze({
     eventKey: 's1_1_start',
     speaker: 'PRODIGAL',
-    durationMs: 2600,
-    text: '돈도 많고 간섭하는 이도 없어!\n이 화려한 거리가 전부 내 세상이야!',
+    durationMs: 2200,
+    text: '돈도 많고 잔소리도 없어!\n이 거리가 다 내 세상이야!',
   }),
   STAGE_1_2: Object.freeze({
     eventKey: 's1_2_start',
     speaker: 'PRODIGAL',
-    durationMs: 2600,
-    text: '저 대신전 끝 황금 왕좌에 앉으면\n모두가 나를 우러러보겠지!',
+    durationMs: 2200,
+    text: '저 북쪽 황금 왕좌에 앉으면\n모두가 나를 부러워하겠지!',
   }),
   STAGE_2_1: Object.freeze({
     eventKey: 's2_1_start',
     speaker: 'PRODIGAL',
-    durationMs: 2500,
-    text: '배가 너무 고파 걸음조차 무거워…\n쥐엄나무 열매라도 먹으며 버텨야 해!',
+    durationMs: 2200,
+    text: '배가 고파 걸음이 무거워…\n길 위 열매를 먹으며 가자!',
   }),
   STAGE_2_2: Object.freeze({
     eventKey: 's2_2_start',
     speaker: 'PRODIGAL',
-    durationMs: 2500,
-    text: '저 언덕 너머에 뭔가 보이는 것 같아!\n빚쟁이에게 잡히기 전에 빠져나가자!',
+    durationMs: 2200,
+    text: '저 언덕 끝에 집이 보여!\n열매를 챙기며 올라가자!',
   }),
   STAGE_3_1: Object.freeze({
     eventKey: 's3_1_start',
     speaker: 'PRODIGAL',
-    durationMs: 2600,
-    text: '광야 바람이 자꾸 가시벽으로 밀어내!\n호흡을 맞춰 길 한가운데를 지키자!',
+    durationMs: 2200,
+    text: '광야 바람이 불어와!\n길 가운데로 힘을 모으자!',
   }),
   STAGE_3_2: Object.freeze({
     eventKey: 's3_2_start',
     speaker: 'PRODIGAL',
-    durationMs: 2600,
-    text: '그리운 환영들이 자꾸 발길을 잡네…\n속지 말고 저 회개의 언덕까지 가자!',
+    durationMs: 2200,
+    text: '가짜 신기루에 속지 말고\n회개의 언덕까지 올라가자!',
   }),
   STAGE_4_1: Object.freeze({
     eventKey: 's4_1_start',
     speaker: 'PRODIGAL',
-    durationMs: 2600,
-    text: '집이 가까워질수록 죄책감이 짓눌러…\n기억의 등불을 밝히며 걸어가자!',
+    durationMs: 2200,
+    text: '죄책감에 앞이 어두워져…\n길가의 등불을 켜며 가자!',
   }),
   STAGE_4_2: Object.freeze({
     eventKey: 's4_2_start',
     speaker: 'PRODIGAL',
-    durationMs: 2600,
-    text: '저기 언덕 끝에 아버지 집 등불이 보여!\n조금만 더 힘을 모아 나아가자!',
+    durationMs: 2200,
+    text: '저기 아버지 집 등불이 보여!\n조금만 더 힘을 모아 줘!',
   }),
 });
 
 const SWITCH_OPEN_LINES = Object.freeze({
   1: Object.freeze({
     eventKey: 's1_switch_open',
-    speaker: 'SYSTEM',
-    durationMs: 1800,
-    text: '[성문 개방] 화려한 연회장 통로가\n활짝 열렸습니다!',
+    speaker: 'PRODIGAL',
+    durationMs: 1600,
+    text: '문이 열렸어! 함께 나가자!',
   }),
   2: Object.freeze({
     eventKey: 's2_switch_open',
-    speaker: 'SYSTEM',
-    durationMs: 1800,
-    text: '[성문 개방] 돼지우리 나무 빗장이\n풀렸습니다!',
+    speaker: 'PRODIGAL',
+    durationMs: 1600,
+    text: '돼지우리 문이 열렸어!',
   }),
   3: Object.freeze({
     eventKey: 's3_switch_open',
-    speaker: 'SYSTEM',
-    durationMs: 1800,
-    text: '[성문 개방] 고대 사막 석문이\n열렸습니다!',
+    speaker: 'PRODIGAL',
+    durationMs: 1600,
+    text: '사막 돌문이 열렸어!',
   }),
   4: Object.freeze({
     eventKey: 's4_switch_open',
-    speaker: 'SYSTEM',
-    durationMs: 1800,
-    text: '[성문 개방] 고향 언덕 돌문이\n열렸습니다!',
+    speaker: 'PRODIGAL',
+    durationMs: 1600,
+    text: '고향 언덕 문이 열렸어!',
   }),
 });
 
 const CAROB_LINES = Object.freeze([
   Object.freeze({
     eventKey: 's2_carob_1',
-    text: '돼지가 먹는 쥐엄나무 열매라도\n삼켜야 겨우 달릴 수 있어…',
-    durationMs: 2000,
+    text: '돼지가 먹는 쥐엄열매라도\n먹어야 달릴 수 있어!',
+    durationMs: 1700,
   }),
   Object.freeze({
     eventKey: 's2_carob_2',
-    text: '입안이 떫고 쓰지만…\n지금 내겐 이것밖에 없구나.',
-    durationMs: 2000,
+    text: '떫고 쓰지만 기운이 조금 나!',
+    durationMs: 1700,
   }),
   Object.freeze({
     eventKey: 's2_carob_3',
-    text: '아버지 집 품꾼들은 양식이 풍족한데\n나는 여기서 주려 죽는구나…',
-    durationMs: 2300,
+    text: '아버지 집엔 먹을 게 많은데\n난 여기서 굶고 있구나…',
+    durationMs: 2000,
   }),
 ]);
 
 const MIRAGE_LINES = Object.freeze({
   mirage_room: Object.freeze({
     eventKey: 's3_mirage_room',
-    text: '아… 따뜻했던 내 방 침대다…\n앗, 손을 뻗자 모래로 사라졌어!',
-    durationMs: 2400,
+    text: '따뜻했던 내 방 침대다…\n앗, 모래로 사라졌어!',
+    durationMs: 2000,
   }),
   mirage_food: Object.freeze({
     eventKey: 's3_mirage_food',
-    text: '김이 모락모락 나는 집밥 냄새…!\n이것도 사막이 만든 신기루였구나.',
-    durationMs: 2400,
+    text: '맛있는 집밥 냄새…!\n이것도 사막의 신기루였구나.',
+    durationMs: 2000,
   }),
   mirage_smile: Object.freeze({
     eventKey: 's3_mirage_smile',
-    text: '나를 보고 웃어주던 그리운 얼굴…\n환영이 아니라 진짜 집으로 가야 해!',
-    durationMs: 2400,
+    text: '그리운 가족의 미소…\n환영 말고 진짜 집으로 가자!',
+    durationMs: 2000,
   }),
   mirage_house: Object.freeze({
     eventKey: 's3_mirage_house',
-    text: '잠시 쉬어갈 오아시스인 줄 알았는데…\n아버지 집 외엔 참된 쉼터가 없구나!',
-    durationMs: 2400,
+    text: '아버지 집 외에는\n참된 쉼터가 없구나!',
+    durationMs: 2000,
   }),
 });
 
 const SHADOW_LINES = Object.freeze([
   Object.freeze({
     eventKey: 's4_shadow_1',
-    text: '네가 감히 어떤 얼굴로\n그 대문을 넘으려 해?',
-    durationMs: 2000,
+    text: '네가 감히 어떤 얼굴로\n집에 돌아가려 해?',
+    durationMs: 1800,
   }),
   Object.freeze({
     eventKey: 's4_shadow_2',
-    text: '아버지 가슴에 대못을 박고\n살림을 다 날린 죄인 주제에!',
-    durationMs: 2000,
+    text: '아버지 재산을 다 날린\n부끄러운 죄인 주제에!',
+    durationMs: 1800,
   }),
   Object.freeze({
     eventKey: 's4_shadow_3',
-    text: '품꾼은커녕 문전박대당해\n돌에 맞아 쫓겨날 거야!',
-    durationMs: 2000,
+    text: '분명 문전박대당해\n쫓겨나고 말걸!',
+    durationMs: 1800,
   }),
   Object.freeze({
     eventKey: 's4_shadow_4',
-    text: '넌 이미 끝났어.\n그 더러운 진흙 냄새는 안 지워져!',
-    durationMs: 2000,
+    text: '그 더러운 진흙 냄새는\n절대 안 지워져!',
+    durationMs: 1800,
   }),
 ]);
 
@@ -473,6 +474,7 @@ export class GameSim {
     this.climaxDrainTimer = 0;
 
     // Stage 2 trackers
+    this.stageRetries = 0;
     this.hungerLowWarned = false;
     this.starvationTimer = 0;
     this.carobLineIdx = 0;
@@ -816,6 +818,37 @@ export class GameSim {
     }
   }
 
+  precomputeGoalDistMap() {
+    this.goalDistMap = null;
+    if (!this.mapData?.layers?.collision) return;
+    const w = this.mapData.width;
+    const h = this.mapData.height;
+    const col = this.mapData.layers.collision;
+    const gx = Math.max(0, Math.min(w - 1, Math.floor(this.goal.x / TILE_SIZE)));
+    const gy = Math.max(0, Math.min(h - 1, Math.floor(this.goal.y / TILE_SIZE)));
+    const dist = new Int16Array(w * h).fill(-1);
+    const gIdx = gy * w + gx;
+    dist[gIdx] = 0;
+    const queue = [gIdx];
+    let head = 0;
+    while (head < queue.length) {
+      const cur = queue[head++];
+      const cx = cur % w;
+      const cy = Math.floor(cur / w);
+      const nextD = dist[cur] + 1;
+      for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const nIdx = ny * w + nx;
+        if (dist[nIdx] !== -1 || col[nIdx] === 1) continue;
+        dist[nIdx] = nextD;
+        queue.push(nIdx);
+      }
+    }
+    this.goalDistMap = dist;
+  }
+
   computeReachableMaskFrom(originX, originY) {
     if (!this.mapData?.layers?.collision) return null;
     const w = this.mapData.width;
@@ -869,6 +902,7 @@ export class GameSim {
     const previousStage = this.stage;
     this.stage = nextStage;
     this.stageElapsedSec = 0;
+    this.stageRetries = 0;
     this.climaxBeat = 0;
     this.confirmedSlots.clear();
     this.activePromptId = null;
@@ -959,6 +993,7 @@ export class GameSim {
 
     this.entities = this.instantiatePlacements(map.placements);
     this.precomputeTimedGateMasks();
+    this.precomputeGoalDistMap();
 
     if (chapter === 1) {
       const carryFromStage1_1 = nextStage === 'STAGE_1_2' && previousStage === 'STAGE_1_1';
@@ -1168,6 +1203,8 @@ export class GameSim {
       phase: this.phase,
       teamName: this.getTeamName(),
       roleSeed: this.roleSeed,
+      roleChangedThisStage: didRoleChangeForStage(this.stage, this.playerCount),
+      stageRetries: this.stageRetries,
       stageTitle: meta.title,
       mapId: meta.mapId || 'stage1_1',
       briefing: {
@@ -1179,59 +1216,68 @@ export class GameSim {
       effectiveDirsBySlot,
       confirmedSlots: this.getConfirmedSlotsArray(),
       requiredCount: this.getRequiredConfirmCount(),
-      initialStats: { ...this.stats },
+      initialStats: { ...this.stats, stageRetries: this.stageRetries },
     };
   }
 
   computeActiveWaypoint() {
     if (this.phase !== 'PLAYING' || !this.mapData) return null;
 
+    // 1) Always guide to an unpressed switch_plate / timed_switch first while its gate is closed
+    for (const ent of this.entities) {
+      if (ent.hidden) continue;
+      if (ent.type === 'switch_plate' && ent.state !== 'pressed') {
+        const gate = this.entities.find((g) => g.type === 'gate_door' && g.id === ent.targetGateId);
+        if (!gate || gate.state === 'closed') {
+          return { x: Math.round(ent.x), y: Math.round(ent.y), kind: 'switch' };
+        }
+      } else if (ent.type === 'timed_switch') {
+        const tg = this.entities.find((g) => g.type === 'timed_gate' && g.id === ent.targetGateId);
+        if (tg && tg.state === 'closed' && !tg.latched) {
+          return { x: Math.round(ent.x), y: Math.round(ent.y), kind: 'switch' };
+        }
+      }
+    }
+
+    // 2) Next guide through unreached forward checkpoints (using true walkable corridor BFS distance to goal), then goal
     const waypoints = this.mapData.waypoints || [];
+    const w = this.mapData.width || MAP_TILE_WIDTH;
+    const h = this.mapData.height || MAP_TILE_HEIGHT;
+    const ptx = Math.max(0, Math.min(w - 1, Math.floor(this.prodigal.x / TILE_SIZE)));
+    const pty = Math.max(0, Math.min(h - 1, Math.floor(this.prodigal.y / TILE_SIZE)));
+    const playerGoalTiles = this.goalDistMap ? this.goalDistMap[pty * w + ptx] : -1;
+    const distPlayerToGoal = Math.hypot(
+      this.prodigal.x - this.goal.x,
+      this.prodigal.y - this.goal.y
+    );
     let checkpointOrdinal = 0;
 
     for (const wp of waypoints) {
-      if (wp.kind === 'spawn') continue;
-
-      if (wp.kind === 'switch' || wp.kind === 'timed_switch') {
-        const sw = this.entities.find(
-          (e) =>
-            (e.type === 'switch_plate' || e.type === 'timed_switch') &&
-            (!wp.targetId || e.id === wp.targetId)
-        );
-        if (sw) {
-          if (sw.type === 'switch_plate' && sw.state !== 'pressed') {
-            return { x: Math.round(sw.x), y: Math.round(sw.y), kind: 'switch' };
-          }
-          if (sw.type === 'timed_switch') {
-            const tg = this.entities.find(
-              (g) => g.type === 'timed_gate' && g.id === sw.targetGateId
-            );
-            if (tg && tg.state === 'closed' && !tg.latched) {
-              return { x: Math.round(sw.x), y: Math.round(sw.y), kind: 'switch' };
-            }
-          }
-        }
-        continue;
-      }
-
-      if (wp.kind === 'checkpoint') {
-        checkpointOrdinal += 1;
-        const isCp1 =
-          Math.hypot(wp.x - this.midCheckpoint.x, wp.y - this.midCheckpoint.y) <= 16 ||
-          checkpointOrdinal === 1;
-        const reached = isCp1 ? this.midCheckpointReached : this.midCheckpoint2Reached;
-        if (!reached) {
+      if (wp.kind !== 'checkpoint') continue;
+      checkpointOrdinal += 1;
+      const isCp1 =
+        Math.hypot(wp.x - this.midCheckpoint.x, wp.y - this.midCheckpoint.y) <= 16 ||
+        checkpointOrdinal === 1;
+      const reached = isCp1 ? this.midCheckpointReached : this.midCheckpoint2Reached;
+      if (!reached) {
+        const wtx = Math.max(0, Math.min(w - 1, Math.floor(wp.x / TILE_SIZE)));
+        const wty = Math.max(0, Math.min(h - 1, Math.floor(wp.y / TILE_SIZE)));
+        const wpGoalTiles = this.goalDistMap ? this.goalDistMap[wty * w + wtx] : -1;
+        const isForwardAlongRoad =
+          playerGoalTiles >= 0 && wpGoalTiles >= 0
+            ? playerGoalTiles > wpGoalTiles + 2
+            : distPlayerToGoal > Math.hypot(wp.x - this.goal.x, wp.y - this.goal.y) + 24;
+        if (isForwardAlongRoad) {
           return { x: Math.round(wp.x), y: Math.round(wp.y), kind: 'checkpoint' };
         }
-        continue;
-      }
-
-      if (wp.kind === 'goal') {
-        return { x: Math.round(this.goal.x), y: Math.round(this.goal.y), kind: 'goal' };
       }
     }
 
     return { x: Math.round(this.goal.x), y: Math.round(this.goal.y), kind: 'goal' };
+  }
+
+  getSnapshot() {
+    return this.getSnapshotPayload();
   }
 
   getSnapshotPayload() {
@@ -1290,12 +1336,15 @@ export class GameSim {
 
     this.stats.hazardHits = this.totalHazardHits;
     this.stats.activePlayTimeMs = Math.round(this.activePlayTimeMs);
+    this.stats.stageRetries = this.stageRetries;
 
     const snap = {
       tick: this.tickCount,
       serverTs: Date.now(),
       stage: this.stage,
       phase: this.phase,
+      stageRetries: this.stageRetries,
+      roleChangedThisStage: didRoleChangeForStage(this.stage, this.playerCount),
       prodigal: prodigalSnap,
       waypoint,
       objectiveWaypoint: waypoint,
@@ -1408,7 +1457,7 @@ export class GameSim {
         this.emitNarrative(
           'prologue_wealth_granted',
           'SYSTEM',
-          '아버지의 평생이 담긴 ₩ 100,000,000…\n이제 내 마음대로 살아볼 시간이야!',
+          '아버지의 사랑이 담긴 ₩ 100,000,000!\n이제 내 마음대로 살아볼 시간이야!',
           2800
         );
         this.emitComicState();
@@ -1459,8 +1508,8 @@ export class GameSim {
       this.emitNarrative(
         's3_repent_done',
         'NARRATOR',
-        '진심 어린 고백과 함께 바람이 멎고,\n저 멀리 고향 골짜기가 열립니다!',
-        2600
+        '진심 어린 회개와 함께 바람이 멎고\n고향 골짜기가 열립니다!',
+        2400
       );
       this.enterStage('STAGE_4_1');
       return true;
@@ -1473,7 +1522,7 @@ export class GameSim {
     const payload = {
       eventKey: 's2_mirage_repent',
       speaker: 'PRODIGAL',
-      text: '배가 너무 고파 헛것을 보았구나…\n일어나 아버지께로 돌아가 죄를 고하자.',
+      text: '배가 고파 헛것을 보았구나…\n일어나 아버지께 돌아가자.',
       durationMs: 0,
       promptId: PROMPT_IDS.STAGE2_REPENT,
       confirmedSlots: this.getConfirmedSlotsArray(),
@@ -1487,7 +1536,7 @@ export class GameSim {
     const payload = {
       eventKey: 's3_repent_prompt',
       speaker: 'PRODIGAL',
-      text: '하늘과 아버지께 죄를 지었사오니\n더는 아들이라 불릴 자격이 없습니다…',
+      text: '하늘과 아버지께 죄를 지어\n아들이라 불릴 자격이 없습니다…',
       durationMs: 0,
       promptId: PROMPT_IDS.STAGE3_REPENT,
       confirmedSlots: this.getConfirmedSlotsArray(),
@@ -1899,20 +1948,22 @@ export class GameSim {
     let speedMul = 1.0;
 
     if (chapter === 2) {
-      this.stats.hunger = Math.max(
-        0,
-        this.stats.hunger - STAGE_CONFIG.STAGE_2.HUNGER_DRAIN_PER_SEC * dt
+      const effectiveDrain = Math.max(
+        1.4,
+        STAGE_CONFIG.STAGE_2.HUNGER_DRAIN_PER_SEC -
+          this.stageRetries * (STAGE_CONFIG.STAGE_2.MERCY_DRAIN_STEP || 0)
       );
+      this.stats.hunger = Math.max(0, this.stats.hunger - effectiveDrain * dt);
       speedMul = calculateStage2SpeedMultiplier(this.stats.hunger);
       this.stats.speedMul = Math.round(speedMul * 100) / 100;
 
-      if (!this.hungerLowWarned && this.stats.hunger <= 25) {
+      if (!this.hungerLowWarned && this.stats.hunger <= 30) {
         this.hungerLowWarned = true;
         this.emitNarrative(
           's2_hunger_low',
           'PRODIGAL',
-          '다리에 힘이 풀려 발이 안 떨어져…\n추심원이 바로 등 뒤까지 왔어!',
-          2000,
+          '배가 많이 고파!\n길 위의 열매를 먹어 줘!',
+          1800,
           { x: this.prodigal.x, y: this.prodigal.y }
         );
       }
@@ -1955,8 +2006,8 @@ export class GameSim {
         this.emitNarrative(
           'tug_of_war',
           'PRODIGAL',
-          '서로 반대 방향을 누르고 있어!\n호흡을 맞춰 한쪽으로 밀어줘!',
-          1500,
+          '반대 방향을 같이 누르고 있어!\n마음을 맞춰 한쪽으로 가자!',
+          1400,
           { x: this.prodigal.x, y: this.prodigal.y }
         );
       }
@@ -2036,8 +2087,8 @@ export class GameSim {
                 chapter === 1 ? 's1_slip_wine' : 's2_slip_mud',
                 'PRODIGAL',
                 chapter === 1
-                  ? '앗, 포도주가 쏟아진 카펫이야!\n미끄러지니 교차로에서 꺾어줘!'
-                  : '으악, 미끄러운 진흙탕이야!\n발이 쭉 미끄러지니 조심해!',
+                  ? '앗, 미끄러운 카펫이야!\n길목에서 옆으로 꺾어 줘!'
+                  : '으악, 미끄러운 진흙탕이야!\n발이 미끄러지니 조심해!',
                 1700,
                 { x: this.prodigal.x, y: this.prodigal.y }
               );
@@ -2091,8 +2142,8 @@ export class GameSim {
             chapter === 2 ? 's2_current_push' : 's3_current_drift',
             'PRODIGAL',
             chapter === 2
-              ? '거센 구정물 배수로에 발이 밀려!\n물살을 가로질러 함께 건너자!'
-              : '흐르는 모래 여울이 발을 끌어당겨!\n흐름에 맞서 힘을 모아 건너자!',
+              ? '물살에 발이 밀리고 있어!\n힘을 모아 가로질러 가자!'
+              : '흐르는 모래에 발이 밀려!\n힘을 모아 건너가자!',
             1700,
             { x: this.prodigal.x, y: this.prodigal.y }
           );
@@ -2213,22 +2264,22 @@ export class GameSim {
 
     if (
       !this.midCheckpointReached &&
-      Math.hypot(this.prodigal.x - this.midCheckpoint.x, this.prodigal.y - this.midCheckpoint.y) <= 44
+      Math.hypot(this.prodigal.x - this.midCheckpoint.x, this.prodigal.y - this.midCheckpoint.y) <= 56
     ) {
       this.midCheckpointReached = true;
       this.activeCheckpoint = { ...this.midCheckpoint };
       this.emitNarrative(
         'checkpoint_1',
         'PRODIGAL',
-        '첫 번째 이정표에 닿았어!\n잠깐 숨을 고르고 계속 가자!',
-        2000,
+        '첫 번째 이정표 통과!\n발자국을 따라 계속 가자!',
+        1700,
         { x: this.prodigal.x, y: this.prodigal.y }
       );
     }
 
     if (
       !this.midCheckpoint2Reached &&
-      Math.hypot(this.prodigal.x - this.midCheckpoint2.x, this.prodigal.y - this.midCheckpoint2.y) <= 44
+      Math.hypot(this.prodigal.x - this.midCheckpoint2.x, this.prodigal.y - this.midCheckpoint2.y) <= 56
     ) {
       this.midCheckpointReached = true;
       this.midCheckpoint2Reached = true;
@@ -2236,8 +2287,8 @@ export class GameSim {
       this.emitNarrative(
         'checkpoint_2',
         'PRODIGAL',
-        '두 번째 이정표야! 출구가 머지않았어!\n끝까지 호흡을 맞추자!',
-        2000,
+        '두 번째 이정표 통과!\n출구가 바로 앞이야!',
+        1700,
         { x: this.prodigal.x, y: this.prodigal.y }
       );
     }
@@ -2411,7 +2462,7 @@ export class GameSim {
       this.emitNarrative(
         's1_ambush_cart',
         'FALSE_FRIEND',
-        '비켜라~! 최고급 만찬 수레 나가신다!\n부딪히면 값 다 물어내야 해!',
+        '비켜라! 만찬 수레 나가신다!\n부딪히면 값 다 물어내야 해!',
         1800,
         { x: trap.x, y: trap.y }
       );
@@ -2419,7 +2470,7 @@ export class GameSim {
       this.emitNarrative(
         's2_ambush_pig',
         'PRODIGAL',
-        '깜짝이야! 짚더미에서 돼지가 튀어나왔어!',
+        '깜짝이야!\n짚더미에서 돼지가 튀어나왔어!',
         1800,
         { x: trap.x, y: trap.y }
       );
@@ -2427,7 +2478,7 @@ export class GameSim {
       this.emitNarrative(
         's4_ambush_shadow',
         'ACCUSER',
-        '어둠 속에서 네 죄가 기다리고 있었다!',
+        '어둠 속에서\n네 죄가 기다리고 있었다!',
         1800,
         { x: trap.x, y: trap.y }
       );
@@ -2455,8 +2506,11 @@ export class GameSim {
         continue;
       }
 
-      // 2) Pursuer Creditor 2.5s spawn grace timer
+      // 2) Pursuer Creditor spawn grace timer (with v4.0 stageRetries mercy disable)
       if (ent.type === 'pursuer_creditor' && ent.hidden) {
+        if (ent.mercyDisabled) {
+          continue;
+        }
         ent.spawnTimerSec -= dt;
         if (ent.spawnTimerSec <= 0) {
           const pt = this.findPursuerSafeSpawn();
@@ -2467,8 +2521,8 @@ export class GameSim {
           this.emitNarrative(
             's2_pursuer_spawn',
             'CREDITOR',
-            '거기 서라!\n빚 갚기 전엔 절대 못 간다!',
-            2400,
+            '거기 서라!\n빚 갚기 전엔 못 간다!',
+            2000,
             { x: ent.x, y: ent.y }
           );
         }
@@ -2669,7 +2723,7 @@ export class GameSim {
                 'CREDITOR',
                 chapter === 1
                   ? '거기 수상한 놈 멈춰라!\n경비 불빛에 딱 걸렸어!'
-                  : '횃불에 다 보인다 이놈!\n건초더미 밖으로 나왔구나!',
+                  : '횃불에 다 보인다!\n건초더미 밖으로 나왔구나!',
                 2000,
                 { x: ent.x, y: ent.y }
               );
@@ -2962,7 +3016,7 @@ export class GameSim {
                 this.emitNarrative(
                   'timed_switch_open',
                   'SYSTEM',
-                  '[시한 성문] 7.5초 동안 문이 열립니다!\n닫히기 전에 함께 통과하세요!',
+                  '7.5초 동안 문이 열립니다!\n닫히기 전에 통과하세요!',
                   2000,
                   { x: ent.x, y: ent.y }
                 );
@@ -3057,7 +3111,7 @@ export class GameSim {
           this.emitNarrative(
             'timed_gate_close',
             'SYSTEM',
-            '[시한 성문] 시간이 다해 문이 닫혔습니다!\n스위치를 다시 밟아 여세요!',
+            '시간이 다해 문이 닫혔어!\n스위치를 다시 밟아 여세요!',
             1600,
             { x: ent.x, y: ent.y }
           );
@@ -3091,8 +3145,8 @@ export class GameSim {
             chapter === 1 ? 's1_barrel_hit' : 's3_boulder_hit',
             'PRODIGAL',
             chapter === 1
-              ? '으악! 굴러온 포도주 통에 치였어!\n통로 옆 홈으로 피해야 해!'
-              : '으악! 굴러온 바위에 부딪혔어!\n바위 옆 대피 홈으로 숨자!',
+              ? '으악! 포도주 통에 치였어!\n통로 옆으로 피하자!'
+              : '으악! 바위에 부딪혔어!\n옆길로 숨어서 가자!',
             1800,
             { x: this.prodigal.x, y: this.prodigal.y }
           );
@@ -3120,7 +3174,7 @@ export class GameSim {
             this.emitNarrative(
               's4_crumble_stagger',
               'PRODIGAL',
-              '돌다리가 부서져 휘청거렸어!\n포기하지 말고 다시 발을 딛자!',
+              '돌다리가 부서져 휘청거렸어!\n다시 발을 딛고 나아가자!',
               1800,
               { x: this.prodigal.x, y: this.prodigal.y }
             );
@@ -3157,8 +3211,8 @@ export class GameSim {
       this.emitNarrative(
         's4_guilt_kneel',
         'PRODIGAL',
-        '죄책감에 숨이 막혀 주저앉았어…!\n함께 방향키를 두드려 일으켜 줘!',
-        1800,
+        '죄책감에 주저앉았어!\n화살표를 연타해 일으켜 줘!',
+        1700,
         { x: this.prodigal.x, y: this.prodigal.y }
       );
     }
@@ -3213,8 +3267,8 @@ export class GameSim {
             this.emitNarrative(
               's1_chest_trap',
               'PRODIGAL',
-              '반짝이는 보물인 줄 알았는데…\n감당 못 할 사치 청구서였어!',
-              2200,
+              '보물상자인 줄 알았는데\n어마어마한 청구서였어!',
+              1800,
               { x: this.prodigal.x, y: this.prodigal.y }
             );
           } else if (ent.type === 'false_friend') {
@@ -3226,9 +3280,9 @@ export class GameSim {
               odd ? 's1_leech_1' : 's1_leech_2',
               'FALSE_FRIEND',
               odd
-                ? '고마워~! 역시 통 큰 내 친구!\n오늘 술값은 네가 내는 거지?'
-                : '우와, 지갑 두둑한 것 좀 봐!\n이 정도 연회비는 껌이지?',
-              2200,
+                ? '역시 통 큰 내 친구!\n오늘 술값은 네가 내는 거지?'
+                : '우와, 지갑 두둑한 것 봐!\n오늘 파티 비용도 부탁해~!',
+              1900,
               { x: ent.x, y: ent.y }
             );
           } else if (ent.type === 'wine_table' || ent.type === 'feast_cart') {
@@ -3236,8 +3290,8 @@ export class GameSim {
             this.emitNarrative(
               's1_table_hit',
               'PRODIGAL',
-              '최고급 포도주와 만찬이라니…!\n잠깐, 계산서가 왜 이리 비싸?!',
-              2000,
+              '최고급 포도주와 만찬이다!\n잠깐, 계산서가 왜 이래?!',
+              1800,
               { x: this.prodigal.x, y: this.prodigal.y }
             );
           } else {
@@ -3248,9 +3302,9 @@ export class GameSim {
               odd ? 's1_temptress_1' : 's1_temptress_2',
               'TEMPTRESS',
               odd
-                ? '오늘 밤 주인공은 당신이에요!\n화려한 연회를 그냥 지나치실 건가요?'
-                : '아끼면 뭐 해요?\n젊음과 즐거움은 지금 누려야죠!',
-              2200,
+                ? '오늘 밤 주인공은 당신이에요!\n신나게 쓰고 즐겨 봐요!'
+                : '아끼면 뭐 해요?\n지금 마음껏 누려야죠!',
+              1900,
               { x: ent.x, y: ent.y }
             );
           }
@@ -3261,8 +3315,8 @@ export class GameSim {
               1.1,
               's1_wealth_half',
               'PRODIGAL',
-              '어라… 지갑이 왜 이렇게 가벼워졌지?\n그래도 아직은 괜찮을 거야!',
-              2400,
+              '지갑이 절반이나 줄었네…\n그래도 아직 괜찮을 거야!',
+              2000,
               () => ({ x: this.prodigal.x, y: this.prodigal.y })
             );
           } else if (!this.wealthLowWarned && this.stats.wealth <= 15_000_000) {
@@ -3271,8 +3325,8 @@ export class GameSim {
               1.1,
               's1_wealth_low',
               'PRODIGAL',
-              '빚이 눈덩이처럼 불어나고 있어!\n손이 떨려서 멈출 수가 없어…!',
-              2400,
+              '돈이 바닥나고 있어!\n멈춰야 하는데 발이 안 서!',
+              2000,
               () => ({ x: this.prodigal.x, y: this.prodigal.y })
             );
           }
@@ -3377,8 +3431,8 @@ export class GameSim {
           this.emitNarrative(
             's2_pig_launch',
             'PRODIGAL',
-            '으악!! 돼지한테 받혀 날아갔어!\n진흙탕에 굴러 배가 더 고파졌어…!',
-            1800,
+            '으악! 돼지한테 받혔어!\n얼른 열매를 먹자!',
+            1600,
             { x: this.prodigal.x, y: this.prodigal.y }
           );
           break;
@@ -3513,8 +3567,8 @@ export class GameSim {
               this.emitNarrative(
                 's3_cactus_hit',
                 'PRODIGAL',
-                '아야! 바람에 밀려 가시벽에 튕겼어!\n길 가운데로 방향을 잡아줘!',
-                1700,
+                '아야! 가시에 찔렸어!\n길 한가운데로 가자!',
+                1500,
                 { x: this.prodigal.x, y: this.prodigal.y }
               );
               break;
@@ -3585,8 +3639,8 @@ export class GameSim {
           this.emitNarrative(
             's4_lantern_lit',
             'PRODIGAL',
-            '어릴 적 아버지가 비춰 주시던 등불…!\n사랑의 기억이 어두운 마음을 씻어 줘!',
-            2400,
+            '아버지가 켜 두신 사랑의 등불!\n어두운 마음이 환하게 씻겨!',
+            2100,
             { x: ent.x, y: ent.y }
           );
         }
@@ -3625,9 +3679,9 @@ export class GameSim {
                 ent.variant === 'squander' ? 's4_guilt_echo_2' : 's4_guilt_echo_1',
                 'ACCUSER',
                 ent.variant === 'squander'
-                  ? '아버지의 땀방울을 술잔에 쏟아부으며\n웃고 떠들던 밤을 잊었느냐!'
-                  : '살아계신 아버지께 유산을 달라던\n네 교만한 목소리를 기억하느냐!',
-                2200,
+                  ? '흥청망청 돈을 뿌리던\n그 밤을 잊었느냐!'
+                  : '유산을 당장 내놓으라던\n네 목소리를 기억하느냐!',
+                2000,
                 { x: ent.x, y: ent.y }
               );
               break;
@@ -3699,6 +3753,9 @@ export class GameSim {
   // -------------------------------------------------------------------------
 
   resetToCheckpoint(reason) {
+    const chapter = getChapterNumber(this.stage);
+    this.stageRetries += 1;
+
     this.pigLaunchState = null;
     this.shadowSlideState = null;
     this.whirlwindLiftState = null;
@@ -3712,7 +3769,10 @@ export class GameSim {
     this.prodigal.sliding = false;
     this.prodigal.hidden = false;
     this.prodigal.anim = 'idle';
-    this.prodigal.invuln = PHYSICS.RESPAWN_INVULN_SEC;
+    this.prodigal.invuln =
+      chapter === 2
+        ? STAGE_CONFIG.STAGE_2.RESPAWN_INVULN_SEC
+        : PHYSICS.RESPAWN_INVULN_SEC;
     this.slipDir = { x: 0, y: 0 };
     this.wasInSlippery = false;
     this.mirageSlowSec = 0;
@@ -3733,21 +3793,45 @@ export class GameSim {
       }
     }
 
-    const chapter = getChapterNumber(this.stage);
     if (chapter === 2) {
-      this.stats.hunger = STAGE_CONFIG.STAGE_2.INITIAL_HUNGER;
+      this.stats.hunger = STAGE_CONFIG.STAGE_2.MAX_HUNGER;
       this.stats.speedMul = 1.0;
+      this.stats.stageRetries = this.stageRetries;
       this.starvationTimer = 0;
       this.hungerLowWarned = false;
       this.breadcrumbs = [];
       this.pursuerAnchor = { ...this.activeCheckpoint };
+
+      const disablePursuer =
+        this.stageRetries >= STAGE_CONFIG.STAGE_2.MERCY_DISABLE_PURSUER_RETRIES;
+      const mercySpeed = Math.max(
+        26,
+        STAGE_CONFIG.STAGE_2.PURSUER_SPEED -
+          this.stageRetries * STAGE_CONFIG.STAGE_2.MERCY_PURSUER_SPEED_STEP
+      );
+      const mercyDelaySec =
+        STAGE_CONFIG.STAGE_2.PURSUER_SPAWN_DELAY_SEC +
+        this.stageRetries * STAGE_CONFIG.STAGE_2.MERCY_PURSUER_DELAY_STEP_SEC;
+
       for (const ent of this.entities) {
-        if (ent.type === 'pursuer_creditor') {
+        if (ent.type === 'carob_pod') {
+          ent.hidden = false;
+          ent.respawnTimer = 0;
+          ent.requireExit = false;
+        } else if (ent.type === 'pursuer_creditor') {
           ent.hidden = true;
           ent.x = this.activeCheckpoint.x;
           ent.y = this.activeCheckpoint.y;
-          ent.spawnTimerSec = STAGE_CONFIG.STAGE_2.PURSUER_SPAWN_DELAY_SEC;
-          ent.pauseSec = 0;
+          if (disablePursuer) {
+            ent.mercyDisabled = true;
+            ent.pauseSec = Infinity;
+            ent.spawnTimerSec = Infinity;
+          } else {
+            ent.mercyDisabled = false;
+            ent.speed = mercySpeed;
+            ent.spawnTimerSec = mercyDelaySec;
+            ent.pauseSec = 0;
+          }
         }
       }
     } else if (chapter === 3) {
@@ -3756,6 +3840,7 @@ export class GameSim {
 
     this.emitFx(FX_EVENTS.CHECKPOINT_RESET, {
       reason,
+      stageRetries: this.stageRetries,
       x: this.prodigal.x,
       y: this.prodigal.y,
     });
@@ -3765,24 +3850,24 @@ export class GameSim {
         this.emitNarrative(
           's1_crumble_fall',
           'PRODIGAL',
-          '앗! 낡은 대리석 발판이 무너졌어!\n이정표에서 다시 걸어가자!',
-          2000,
+          '앗! 발판이 무너졌어!\n이정표에서 다시 가자!',
+          1900,
           { x: this.prodigal.x, y: this.prodigal.y }
         );
       } else if (chapter === 2) {
         this.emitNarrative(
           's2_crumble_fall',
           'PRODIGAL',
-          '진흙 구덩이에 빠졌어…!\n흔들리는 널빤지는 빨리 건너자!',
-          2000,
+          '진흙 구덩이에 빠졌어!\n다시 기운 내서 가자!',
+          1900,
           { x: this.prodigal.x, y: this.prodigal.y }
         );
       } else {
         this.emitNarrative(
           's3_crumble_fall',
           'PRODIGAL',
-          '발밑 사암 절벽이 무너졌어!\n흔들리는 발판은 멈추지 말고 건너자!',
-          2000,
+          '발밑 다리가 무너졌어!\n멈추지 말고 건너가자!',
+          1900,
           { x: this.prodigal.x, y: this.prodigal.y }
         );
       }
@@ -3790,16 +3875,16 @@ export class GameSim {
       this.emitNarrative(
         's2_caught_reset',
         'CREDITOR',
-        '잡았다 이놈! 어딜 도망가려 해!\n다시 돼지우리 구석으로 들어가!',
-        2200,
+        '잡았다! 다시 이정표부터 가라!',
+        1900,
         { x: this.prodigal.x, y: this.prodigal.y }
       );
     } else if (reason === 'starved') {
       this.emitNarrative(
         's2_starved_reset',
         'PRODIGAL',
-        '배고픔에 기력이 다해 쓰러졌어…\n열매를 챙겨 먹으며 다시 뛰자!',
-        2200,
+        '배가 고파 주저앉았어…\n기운을 채워 다시 가자!',
+        1900,
         { x: this.prodigal.x, y: this.prodigal.y }
       );
     }
@@ -3856,7 +3941,7 @@ export class GameSim {
     this.emitNarrative(
       's1_climax_cheer',
       'FALSE_FRIEND',
-      `오늘도 ${cheerSubject} 쏜다!!\n마시자~! 끝까지 부어라!!`,
+      `오늘도 ${cheerSubject} 쏜다!!\n끝까지 마시고 부어라!!`,
       2600,
       { x: this.prodigal.x, y: this.prodigal.y - 16 }
     );
@@ -3910,7 +3995,7 @@ export class GameSim {
         this.emitNarrative(
           's1_climax_betray',
           'FALSE_FRIEND',
-          '뭐야? 빈털터리잖아?\n돈 없으면 당장 꺼져!',
+          '뭐야, 빈털터리잖아?\n돈 없으면 당장 꺼져!',
           2300,
           { x: this.prodigal.x, y: this.prodigal.y - 16 }
         );
@@ -3958,7 +4043,7 @@ export class GameSim {
         this.emitNarrative(
           's1_climax_alone',
           'PRODIGAL',
-          '다 탕진했는데 큰 흉년마저 들었어…\n아무도 내게 주는 자가 없구나.',
+          '다 날렸는데 큰 흉년마저 왔어…\n아무도 날 도와주지 않는구나.',
           2500,
           { x: this.prodigal.x, y: this.prodigal.y }
         );
@@ -3973,7 +4058,7 @@ export class GameSim {
         this.emitNarrative(
           's1_climax_drop',
           'NARRATOR',
-          '화려했던 거짓 바닥이 무너져 내리며\n가장 낮은 진흙탕으로 추락합니다…',
+          '화려했던 거짓 무대가 무너지며\n진흙탕 돼지우리로 떨어집니다…',
           1600,
           { x: this.prodigal.x, y: this.prodigal.y }
         );
@@ -4020,7 +4105,7 @@ export class GameSim {
     this.emitNarrative(
       's2_mirage_joy',
       'PRODIGAL',
-      '아버지…?! 저기 집 앞에서\n아버지가 손을 흔들고 계셔!!',
+      '아버지?! 저기 집 앞에서\n손을 흔들고 계셔!!',
       1800,
       { x: this.prodigal.x, y: this.prodigal.y }
     );
@@ -4077,9 +4162,10 @@ export class GameSim {
         this.windWarnSent = true;
         this.emitNarrative(
           's3_wind_warn',
-          'SYSTEM',
-          '[주의] 모래바람 방향이 바뀝니다!\n가시벽에 닿지 않게 방향을 잡으세요!',
-          1200
+          'PRODIGAL',
+          '바람 방향이 바뀐다!\n가시벽에 안 닿게 잡아 줘!',
+          1200,
+          { x: this.prodigal.x, y: this.prodigal.y }
         );
       }
     } else if (this.windCycleElapsed >= period) {
@@ -4169,7 +4255,7 @@ export class GameSim {
     this.emitNarrative(
       's4_horde_swarm',
       'ACCUSER',
-      '어딜 도망가! 온 세상이 네 죄악이다!\n절대 저 문턱은 한 발짝도 못 넘어!',
+      '사방이 다 네 죄악이다!\n절대 저 대문은 못 넘어!',
       3000,
       { x: this.prodigal.x, y: this.prodigal.y - 24 }
     );
@@ -4226,7 +4312,7 @@ export class GameSim {
         this.emitNarrative(
           's4_despair_hold',
           'PRODIGAL',
-          '맞아… 사방이 내 죄로 가로막혔어.\n내 힘으론 도저히 들어갈 수 없어…',
+          '맞아… 내 힘으로는\n도저히 들어갈 수 없어…',
           2600,
           { x: this.prodigal.x, y: this.prodigal.y }
         );
@@ -4265,7 +4351,7 @@ export class GameSim {
         this.emitNarrative(
           's4_father_sprint',
           'FATHER',
-          '내 아들아!! 내 사랑하는 아들아!!\n아직 거리가 먼데도 내가 너를 보았단다!',
+          '내 아들아! 사랑하는 내 아들아!\n멀리서도 내가 너를 알아보았단다!',
           3000,
           { x: father.x, y: father.y }
         );
@@ -4337,7 +4423,7 @@ export class GameSim {
         this.emitNarrative(
           's4_dawn_embrace',
           'NARRATOR',
-          '아버지의 붉은 겉옷이 아들을 감싸 안자\n새벽빛이 차올라 모든 어둠을 녹입니다!',
+          '아버지의 붉은 겉옷이 아들을 안자\n새벽빛이 모든 어둠을 녹입니다!',
           3700,
           { x: this.prodigal.x, y: this.prodigal.y - 12 }
         );
@@ -4400,7 +4486,7 @@ export class GameSim {
         this.emitNarrative(
           's4_son_confess',
           'PRODIGAL',
-          '아버지…! 제가 하늘과 아버지께 죄를 지어\n더는 아들이라 불릴 자격이 없습니다…',
+          '아버지… 제가 죄를 지어\n더는 아들이라 불릴 자격이 없습니다…',
           4000,
           { x: this.prodigal.x, y: this.prodigal.y }
         );
@@ -4418,7 +4504,7 @@ export class GameSim {
         this.emitNarrative(
           's4_restore_robe',
           'FATHER',
-          '그만하거라! 제일 좋은 옷을 내어다 입히고\n손에 가락지를, 발에 새 신을 신기라!',
+          '그만하거라! 제일 좋은 옷을 입히고\n손에 가락지를, 발에 신을 신기라!',
           4000,
           { x: father.x, y: father.y }
         );
@@ -4430,7 +4516,7 @@ export class GameSim {
           this.emitNarrative(
             's4_restore_feast',
             'FATHER',
-            '살진 송아지를 잡으라! 이 내 아들은\n죽었다가 살아났고 잃었다가 다시 얻었노라!',
+            '이 내 아들은 죽었다가 살아났고\n내가 잃었다가 다시 얻었노라!',
             4000,
             { x: father.x, y: father.y }
           );

@@ -331,19 +331,30 @@ const GIMMICKS_CONFIG = Object.freeze({
   BARREL_STAGGER_SEC: 0.35,
 });
 
+export const MAP_REQUIREMENTS_V4 = Object.freeze({
+  MIN_CORRIDOR_TILES: 4,                // 일반 복도 폭 4~5타일 (64~80px; 성문 아치 문턱만 2타일 32px)
+  MAX_CORRIDOR_TILES: 5,
+  MIN_SUBSTAGE_BFS_PX: 1100,            // 서브스테이지당 목표 1,150 ~ 1,650 px (하한 1,100 px)
+  TARGET_SUBSTAGE_MAX_BFS_PX: 1750,
+  MIN_TOTAL_BFS_PX: 9600,               // 8개 서브스테이지 합산 >= 9,600 px (8~11분 플레이타임)
+  MIN_GLOBAL_DIR_SHARE: 0.15,           // 8개 맵 합산 UP/DOWN/LEFT/RIGHT 각 방향 비중 >= 15%
+  STAGE2_MIN_CAROB_COUNT: 10,           // Stage 2 맵당 10~12개 carob_pod 배치
+  STAGE2_MIN_MAIN_PATH_CAROBS: 8,       // 최소 8개는 본선 주 경로 위에 직접 배치!
+});
+
 export const STAGE_CONFIG = Object.freeze({
   INITIAL_WEALTH: 100_000_000,
   PROLOGUE_DEPOSIT_SHOWCASE_SEC: 2.8,
 
   GIMMICKS: GIMMICKS_CONFIG,
-  TRAPS: GIMMICKS_CONFIG,               // v2 하위 호환 별칭
+  TRAPS: GIMMICKS_CONFIG,               // v2/v3 하위 호환 별칭
 
   STAGE_1: Object.freeze({
     BASE_DEBT_HIT: 4_500_000,
     DEBT_GROWTH_BASE: 1.55,
     LEECH_AGGRO_RADIUS: 125,
-    LEECH_CHASE_SPEED: 62,
-    LEECH_COOLDOWN_SEC: 1.8,
+    LEECH_CHASE_SPEED: 48,              // v4.0 교육용 완화 속도 (48 px/s)
+    LEECH_COOLDOWN_SEC: 2.2,
     CLIMAX_TRIGGER_DIST: 76,
     CLIMAX_TARGET_DEBT: -9_999_999,
     CLIMAX_BEAT1_CHEER_SEC: 2.8,
@@ -355,39 +366,43 @@ export const STAGE_CONFIG = Object.freeze({
   STAGE_2: Object.freeze({
     INITIAL_HUNGER: 100,
     MAX_HUNGER: 100,
-    HUNGER_DRAIN_PER_SEC: 5.5,
-    MIN_SPEED_FACTOR: 0.38,
-    MAX_SPEED_DELTA: 0.62,
-    CAROB_RESTORE: 28,
-    CAROB_RESPAWN_SEC: 8.0,
-    STARVATION_GRACE_SEC: 1.5,
-    RESPAWN_INVULN_SEC: 1.0,
-    PIG_LAUNCH_DIST_PX: 64,
-    PIG_LAUNCH_DURATION_SEC: 0.55,
-    PIG_LAUNCH_HUNGER_PENALTY: 12,
-    PURSUER_SPAWN_DELAY_SEC: 2.5,
-    PURSUER_SPEED: 55,                  // v3.1 공정 추격 속도 (55 px/s)
-    PURSUER_PIG_HIT_PAUSE_SEC: 0.85,    // 돼지에 치인 직후 추심원 0.85s 주춤
+    HUNGER_DRAIN_PER_SEC: 2.6,          // v4.0 완화: 2.6/s (열매 없이도 ~38초 생존)
+    MIN_SPEED_FACTOR: 0.72,             // v4.0 완화: 배고파도 최소 72% (60.5 px/s) 보장
+    MAX_SPEED_DELTA: 0.28,
+    CAROB_RESTORE: 36,                  // v4.0 상향: +36 회복
+    CAROB_RESPAWN_SEC: 6.0,             // 6.0초마다 빠른 재생성
+    STARVATION_GRACE_SEC: 2.0,
+    RESPAWN_INVULN_SEC: 1.5,
+    PIG_LAUNCH_DIST_PX: 52,
+    PIG_LAUNCH_DURATION_SEC: 0.50,
+    PIG_LAUNCH_HUNGER_PENALTY: 6,
+    PURSUER_SPAWN_DELAY_SEC: 4.0,
+    PURSUER_SPEED: 40,                  // v4.0 완화: 40 px/s (최저 속도 플레이어보다 항상 느림)
+    PURSUER_PIG_HIT_PAUSE_SEC: 1.2,
     PURSUER_LEASH_CAP_PX: 240,
     CHECKPOINT1_TARGET_RATIO: 0.32,
     CHECKPOINT2_TARGET_RATIO: 0.60,
-    MIN_CP2_TO_MIRAGE_BFS_PX: 280,
+    MIN_CP2_TO_MIRAGE_BFS_PX: 240,
     MIRAGE_FATHER_TRIGGER_DIST: 36,
     MIRAGE_CRUMBLE_LEAD_SEC: 1.8,
+    MERCY_DRAIN_STEP: 0.4,              // 재시도(stageRetries) 1회당 허기 감소량 -0.4/s (하한 1.4/s)
+    MERCY_PURSUER_SPEED_STEP: 5,        // 재시도 1회당 추심원 속도 -5 px/s (하한 26 px/s)
+    MERCY_PURSUER_DELAY_STEP_SEC: 1.5,  // 재시도 1회당 추심원 재등장 유예 +1.5s
+    MERCY_DISABLE_PURSUER_RETRIES: 3,   // 3회 이상 리셋 시 추심원 비활성화 (100% 완주 보장)
   }),
 
   STAGE_3: Object.freeze({
     SANDSTORM_PERIOD_SEC: 5.0,
     SANDSTORM_WARN_SEC: 1.2,
-    SANDSTORM_PUSH_SPEED: 35,           // v3.1 35 px/s 산들 밀림풍
-    CACTUS_KNOCKBACK_PX: 36,
-    CACTUS_STAGGER_SEC: 0.28,
+    SANDSTORM_PUSH_SPEED: 24,           // v4.0 완화: 24 px/s 부드러운 광야 바람
+    CACTUS_KNOCKBACK_PX: 32,
+    CACTUS_STAGGER_SEC: 0.24,
     WHIRLWIND_CONDENSE_SEC: 1.2,
     WHIRLWIND_ACTIVE_SEC: 4.5,
     WHIRLWIND_FADE_SEC: 0.8,
     WHIRLWIND_COOLDOWN_SEC: 1.5,
     WHIRLWIND_DRIFT_SPEED: 38,
-    WHIRLWIND_TELEPORT_SEC: 0.9,        // z: 0->56->0 체공 면역 낙하
+    WHIRLWIND_TELEPORT_SEC: 0.9,        // 하위 호환 유지
     WHIRLWIND_PEAK_Z_PX: 56,
     WHIRLWIND_LAND_INVULN_SEC: 0.8,
     MIRAGE_DISSOLVE_RADIUS: 40,
@@ -397,22 +412,22 @@ export const STAGE_CONFIG = Object.freeze({
   }),
 
   STAGE_4: Object.freeze({
-    SHADOW_STALK_RADIUS: 155,
-    SHADOW_STALK_SPEED: 56,
-    SHADOW_KNOCKBACK_PX: 64,
+    SHADOW_STALK_RADIUS: 135,
+    SHADOW_STALK_SPEED: 44,
+    SHADOW_KNOCKBACK_PX: 48,
     SHADOW_SLIDE_SEC: 0.42,
     SHADOW_INVULN_SEC: 0.85,
     INITIAL_GUILT: 0,
     MAX_GUILT: 100,
-    GUILT_PER_HIT: 24,
-    GUILT_MIN_SPEED_FACTOR: 0.68,
-    GUILT_KNEEL_SEC: 1.5,
-    GUILT_TAP_REDUCE_SEC: 0.18,         // 슬롯별 Rising-Edge 탭 1회당 0.18s 단축
-    GUILT_POST_KNEEL_RESET: 55,
-    GUILT_POST_KNEEL_IMMUNE_SEC: 1.0,   // 기상 직후 1.0s 죄책감·넉백 면역
-    LANTERN_CLEANSE_AMOUNT: 50,
-    LANTERN_REPEL_RADIUS_PX: 104,
-    LANTERN_SAFE_AURA_PX: 36,
+    GUILT_PER_HIT: 22,
+    GUILT_MIN_SPEED_FACTOR: 0.75,
+    GUILT_KNEEL_SEC: 1.3,
+    GUILT_TAP_REDUCE_SEC: 0.22,         // 슬롯별 Rising-Edge 탭 1회당 0.22s 단축
+    GUILT_POST_KNEEL_RESET: 45,
+    GUILT_POST_KNEEL_IMMUNE_SEC: 1.4,   // 기상 직후 1.4s 죄책감·넉백 면역
+    LANTERN_CLEANSE_AMOUNT: 60,
+    LANTERN_REPEL_RADIUS_PX: 120,
+    LANTERN_SAFE_AURA_PX: 44,
     CLIMAX_TRIGGER_DIST: 88,
     CLIMAX_HORDE_TOTAL: 96,             // 96개 정죄의 그림자 전면 암전
     GRACE_PATH_WIDTH_PX: 56,            // 폭 56px 수직 황금 은혜의 빛길
@@ -432,54 +447,57 @@ export const STAGE_CONFIG = Object.freeze({
   }),
 });
 
-// NARRATIVE_SCRIPT.md v3.1 §2 8개 서브스테이지 미션 브리핑 단일 진실 공급원
+export const STAGE_2_V4_BALANCE = STAGE_CONFIG.STAGE_2;
+export const STAGE_3_V4_BALANCE = STAGE_CONFIG.STAGE_3;
+
+// NARRATIVE_SCRIPT.md v4.0 §2.1 8개 서브스테이지 미션 브리핑 단일 진실 공급원 (전 항목 1줄 <= 18자)
 export const STAGE_BRIEFINGS = Object.freeze({
   STAGE_1_1: Object.freeze({
-    stageTitle: '제1-1장: 먼 나라의 연회 골목',
-    objective: '경비의 불빛을 피해 스위치를 밟고\n대신전 입구로 나아가세요!',
-    warning: '포도주 카펫은 미끄럽고 오크통과\n거짓 친구가 금화를 노립니다!',
+    stageTitle: '1-1장: 먼 나라 연회 골목',
+    objective: '노란 발판을 밟아 문을 여세요!',
+    warning: '거짓 친구와 술상을 피하세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_1_2: Object.freeze({
-    stageTitle: '제1-2장: 황금 왕좌의 대신전',
-    objective: '7.5초 시한 성문과 유혹 회랑을 지나\n북쪽 황금 왕좌로 나아가세요!',
-    warning: '장막 뒤에 숨어 불빛을 피하고\n붉은 원의 빚 함정을 비키세요!',
+    stageTitle: '1-2장: 황금 왕좌의 전당',
+    objective: '문을 열고 북쪽 왕좌로 가세요!',
+    warning: '붉은 원에 닿으면 돈이 줄어요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_2_1: Object.freeze({
-    stageTitle: '제2-1장: 진흙탕 돼지우리',
-    objective: '순환 통로의 열매로 기력을 챙기며\n스위치를 밟아 우리를 탈출하세요!',
-    warning: '진흙탕과 배수로 물살을 조심하고\n건초더미에 숨어 횃불을 피하세요!',
+    stageTitle: '2-1장: 진흙탕 돼지우리',
+    objective: '열매를 먹으며 우리를 탈출하세요!',
+    warning: '돼지와 빚쟁이를 피해 달리세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_2_2: Object.freeze({
-    stageTitle: '제2-2장: 굶주림의 메마른 언덕',
-    objective: '시한 수문과 건초 매복 돼지를 넘어\n저 모래 언덕 끝으로 가세요!',
-    warning: '추심원을 순환 길로 따돌리면서\n열매를 챙겨 달려 나가세요!',
+    stageTitle: '2-2장: 배고픈 메마른 언덕',
+    objective: '열매를 먹으며 언덕으로 가세요!',
+    warning: '황금 발자국을 따라가면 쉬워요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_3_1: Object.freeze({
-    stageTitle: '제3-1장: 모래폭풍과 가시벽 협곡',
-    objective: '불어오는 바람을 함께 버텨내며\n바위 대피 홈으로 협곡을 넘으세요!',
-    warning: '바람에 밀려 가시벽에 튕기거나\n모래 회오리에 휩쓸리지 마세요!',
+    stageTitle: '3-1장: 모래바람 협곡',
+    objective: '바람을 이기며 협곡을 건너세요!',
+    warning: '바위 뒤에 서면 바람을 막아줘요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_3_2: Object.freeze({
-    stageTitle: '제3-2장: 신기루 사막과 회개의 마루',
-    objective: '시한 석문과 달콤한 신기루를 지나\n회개의 마루 제단으로 오르세요!',
-    warning: '바닥에 모래 고리가 피어오르면\n회오리가 날아가게 하니 피하세요!',
+    stageTitle: '3-2장: 신기루 사막 언덕',
+    objective: '신기루를 지나 언덕에 오르세요!',
+    warning: '황금 발자국만 따라 걸으세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_4_1: Object.freeze({
-    stageTitle: '제4-1장: 죄책감의 어두운 골짜기',
-    objective: '길가의 기억 등불을 밝혀 어둠을 씻고\n골짜기 성문을 넘어 나아가세요!',
-    warning: '정죄 그림자와 죄의 메아리에 닿으면\n시야가 좁아지고 발이 무거워집니다!',
+    stageTitle: '4-1장: 어두운 골짜기',
+    objective: '길가의 등불을 켜며 나아가세요!',
+    warning: '등불을 켜면 마음이 밝아져요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_4_2: Object.freeze({
-    stageTitle: '제4-2장: 집 앞의 어둠과 은혜의 빛길',
-    objective: '등불로 죄책감을 씻으며 마지막 문을 열고\n아버지의 집 대문으로 가세요!',
-    warning: '수많은 어둠이 앞을 가로막아도\n끝까지 아버지 집을 바라보세요!',
+    stageTitle: '4-2장: 아버지의 집 마당',
+    objective: '문을 열고 아버지 집으로 가세요!',
+    warning: '어둠이 막아도 끝까지 나아가세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
 });
@@ -598,20 +616,24 @@ export function isSameRoleAssignment(prev, next, playerCount) {
 }
 
 /**
- * 룸 단위 roleSeed 기반 8단계(STAGE_1_1..STAGE_4_2) 결정론적 Fisher-Yates 방향 스케줄 산출
+ * 룸 단위 roleSeed 기반 4챕터(1장·2장·3장·4장) 결정론적 Fisher-Yates 방향 스케줄 산출 (MASTER_PLAN.md v4.0 §4.1)
+ * - 같은 장 내 세부 스테이지(1-1==1-2, 2-1==2-2, 3-1==3-2, 4-1==4-2)는 동일한 방향키를 유지
+ * - 큰 장(Chapter 0->1->2->3) 전환 시에만 직전 장과 중복 없이 새로 셔플하여 길이 8 배열 반환
  */
 export function computeStageRoleSchedule(playerCount, roleSeed = DEFAULT_ROLE_SEED) {
   const count = Math.max(1, Math.min(PLAYER_LIMITS.MAX_PLAYERS, Number(playerCount) || 1));
   const rng = createMulberry32(roleSeed ?? DEFAULT_ROLE_SEED);
   const schedule = [];
+  const chapterCount = Math.ceil(ARCADE_STAGES.length / 2); // 4 chapters
 
-  for (let stageIdx = 0; stageIdx < ARCADE_STAGES.length; stageIdx += 1) {
+  for (let ch = 0; ch < chapterCount; ch += 1) {
     if (count === 1) {
-      schedule.push(Object.freeze({ 0: Object.freeze([...DIRS]) }));
+      const soloRole = Object.freeze({ 0: Object.freeze([...DIRS]) });
+      schedule.push(soloRole, soloRole);
       continue;
     }
 
-    const prev = schedule.length > 0 ? schedule[schedule.length - 1] : null;
+    const prevChapter = schedule.length > 0 ? schedule[schedule.length - 1] : null;
     let chosen = null;
 
     for (let attempt = 0; attempt < 64; attempt += 1) {
@@ -642,17 +664,23 @@ export function computeStageRoleSchedule(playerCount, roleSeed = DEFAULT_ROLE_SE
         }
       }
 
-      if (!isSameRoleAssignment(prev, candidate, count)) {
+      if (!isSameRoleAssignment(prevChapter, candidate, count)) {
         chosen = Object.freeze(candidate);
         break;
       }
       chosen = Object.freeze(candidate);
     }
 
-    schedule.push(chosen);
+    schedule.push(chosen, chosen);
   }
 
-  return Object.freeze(schedule);
+  return Object.freeze(schedule.slice(0, ARCADE_STAGES.length));
+}
+
+export function didRoleChangeForStage(stageId = 'STAGE_1_1', playerCount = 1) {
+  if ((Number(playerCount) || 1) <= 1) return false;
+  const canonical = normalizeStageId(stageId);
+  return canonical === 'STAGE_2_1' || canonical === 'STAGE_3_1' || canonical === 'STAGE_4_1';
 }
 
 /**

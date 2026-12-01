@@ -238,7 +238,7 @@ function drawGroundShadow(fc, cx = 12, cy = 28, rx = 5.5) {
 }
 
 function buildHumanoidSheet(spec) {
-  const totalRows = spec.extraWaveRow ? 5 : 4;
+  const totalRows = spec.extraWaveRow || spec.extraKneelRow ? 5 : 4;
   const sheet = new PixelCanvas(72, totalRows * 32);
   const dirs = ['down', 'left', 'right', 'up'];
 
@@ -309,6 +309,75 @@ function buildHumanoidSheet(spec) {
       drawGroundShadow(fc, 12, 28, 6.2);
       fc.hline(8, 10, 27, C.SKIN_MID);
       fc.hline(13, 15, 27, C.SKIN_MID);
+      drawForegroundDetails(fc, spec, 'down', col, headY, torsoY, 0);
+
+      sheet.blit(fc, col * 24, 4 * 32);
+    }
+  }
+
+  // Row 4: Prodigal Ragged's Stage 4-2 Self-Collapse Kneel Pose (`kneel`: frames [1, 2], idleFrame: 0, fps: 4)
+  // col 0 = dropping onto one knee; col 1-2 = fallen on both knees, hands braced in dirt, trembling head bowed
+  if (spec.extraKneelRow) {
+    for (let col = 0; col < 3; col += 1) {
+      const fc = new PixelCanvas(24, 32);
+      const headY = col === 0 ? 8 : col === 1 ? 9 : 10;
+      const torsoY = col === 0 ? 17 : col === 1 ? 18 : 19;
+      const trembleX = col === 2 ? 1 : 0;
+
+      // Grounded bent knees & muddy bare feet splayed behind in dirt
+      if (col === 0) {
+        // One knee planted at y=25..27, other foot tucked back
+        fc.rect(7, 25, 4, 3, C.COBBLE);
+        fc.hline(7, 10, 27, C.MUD);
+        fc.rect(13, 24, 4, 3, C.RAG);
+        fc.rect(14, 26, 3, 2, C.MUD);
+      } else {
+        // Both knees on ground, muddy calves/feet splayed left & right
+        fc.rect(6, 25, 4, 3, C.COBBLE);
+        fc.hline(5, 8, 27, C.MUD);
+        fc.rect(14, 25, 4, 3, C.COBBLE);
+        fc.hline(15, 18, 27, C.MUD);
+      }
+
+      // Slumped ragged tunic torso
+      for (let y = torsoY; y <= 25; y += 1) {
+        const hw = y - torsoY >= 4 ? 5 : 4;
+        for (let x = 12 - hw + trembleX; x <= 11 + hw + trembleX; x += 1) {
+          const isLeft = x <= 10 + trembleX;
+          const isRight = x >= 14 + trembleX;
+          const patch = (y === torsoY + 3 && x === 13) || (y === 25 && (x === 9 || x === 14));
+          fc.set(
+            x,
+            y,
+            patch ? C.MUD : isLeft ? spec.tunicHi : isRight ? spec.tunicShade : spec.tunicMid
+          );
+        }
+      }
+
+      // Braced/hanging gaunt arms reaching toward ground
+      if (col === 0) {
+        fc.rect(6, torsoY + 1, 2, 5, spec.sleeveHi);
+        fc.rect(6, torsoY + 6, 2, 2, C.SKIN_MID);
+        fc.rect(16, torsoY + 1, 2, 5, spec.sleeveShade);
+        fc.rect(16, torsoY + 6, 2, 2, C.SKIN_SH);
+      } else {
+        // Hands pressed down into the dust at y=26..27
+        fc.rect(6 + trembleX, torsoY + 2, 2, 4, spec.sleeveHi);
+        fc.rect(6 + trembleX, 26, 3, 2, C.SKIN_MID);
+        fc.rect(16 + trembleX, torsoY + 2, 2, 4, spec.sleeveShade);
+        fc.rect(15 + trembleX, 26, 3, 2, C.SKIN_SH);
+      }
+
+      drawHeadAndHair(fc, spec, 'down', col, headY);
+      fc.applyWarmSelOut(0, 29);
+      drawGroundShadow(fc, 12, 28, 6.0);
+      if (col === 0) {
+        fc.hline(7, 10, 27, C.MUD);
+        fc.hline(14, 16, 27, C.SKIN_SH);
+      } else {
+        fc.hline(6 + trembleX, 8 + trembleX, 27, C.SKIN_MID);
+        fc.hline(15 + trembleX, 17 + trembleX, 27, C.SKIN_SH);
+      }
       drawForegroundDetails(fc, spec, 'down', col, headY, torsoY, 0);
 
       sheet.blit(fc, col * 24, 4 * 32);
@@ -2668,72 +2737,6 @@ function buildGuiltEchoSheet() {
   return sheet;
 }
 
-function buildMemoryLanternSheet() {
-  // #38 memory_lantern: 24x32 (3x1 = 72x32), anchor (12, 28), hitbox (-10, -10, 20, 14)
-  // unlit: [0] fps 1; lit: [1,2] fps 6 — Warm Judean stone lantern shrine imbued with Father's love!
-  const sheet = new PixelCanvas(72, 32);
-
-  for (let col = 0; col < 3; col += 1) {
-    const isLit = col > 0;
-    const fc = new PixelCanvas(24, 32);
-
-    if (isLit) {
-      // Soft golden ground sanctuary pool
-      fc.oval(12, 27.5, 9.5, 2.8, C.OCHRE);
-      fc.oval(12, 27.5, 6.5, 1.8, C.GOLD);
-    } else {
-      drawGroundShadow(fc, 12, 28, 6.5);
-    }
-
-    // Stepped Judean limestone base & carved column (y=18..27)
-    fc.rect(5, 24, 14, 4, C.COBBLE);
-    fc.rect(6, 23, 12, 3, isLit ? C.SKIN_HI : C.STONE_HI);
-    fc.hline(6, 17, 23, C.CREAM);
-    fc.rect(9, 18, 6, 5, C.RAG);
-    fc.vline(9, 18, 22, isLit ? C.SKIN_HI : C.STONE_HI);
-
-    // Arched stone lantern chamber (x=6..17, y=9..18)
-    fc.rect(6, 9, 12, 9, isLit ? C.GOLD_SH : C.COBBLE);
-    fc.rect(7, 10, 10, 7, isLit ? C.GOLD : C.NIGHT);
-
-    if (!isLit) {
-      // Unlit chamber with tiny beckoning amber wick
-      fc.rect(8, 11, 8, 5, C.ABYSS);
-      fc.set(11, 14, C.GOLD_SH);
-      fc.set(12, 13, C.OCHRE);
-    } else {
-      // Radiant warm golden flame of the Father's love!
-      fc.rect(8, 10, 8, 6, C.GOLD_HI);
-      fc.oval(12, 13, 2.8, 2.6, C.CREAM);
-      fc.set(11 + (col % 2), 11, C.ROSE);
-    }
-    // Stone mullion bars on left & right of chamber
-    fc.vline(7, 10, 16, isLit ? C.SKIN_HI : C.STONE_HI);
-    fc.vline(16, 10, 16, C.RAG);
-
-    // Peaked Judean cap roof & olive-leaf finial (y=4..9)
-    fc.hline(5, 18, 9, isLit ? C.CREAM : C.STONE_HI);
-    fc.hline(6, 17, 8, isLit ? C.SKIN_HI : C.STONE_HI);
-    fc.hline(8, 15, 7, C.RAG);
-    fc.hline(10, 13, 6, isLit ? C.GOLD : C.COBBLE);
-    fc.rect(11, 4, 2, 2, isLit ? C.SPROUT : C.OLIVE);
-
-    fc.applyWarmSelOut(3, 28);
-
-    if (isLit) {
-      // Floating golden & olive grace sparks around lit shrine!
-      const sparks = col === 1
-        ? [[3, 9, C.GOLD_HI], [20, 12, C.CREAM], [4, 16, C.SPROUT], [19, 6, C.GOLD]]
-        : [[4, 11, C.CREAM], [20, 8, C.GOLD_HI], [3, 14, C.GOLD], [19, 15, C.SPROUT]];
-      for (const [sx, sy, sc] of sparks) fc.set(sx, sy, sc);
-    }
-
-    sheet.blit(fc, col * 24, 0);
-  }
-
-  return sheet;
-}
-
 // ============================================================================
 // 6. Bespoke Handcrafted `way_back_home_logo.png` (240x84) & 8 UI Icons!
 //    STRICTLY NO scaled-up 3x5/5x7 debug font — true high-res Roman-calligraphic serifs!
@@ -3733,7 +3736,7 @@ function buildContactSheet(spriteCanvases, uiCanvases) {
   const png = new PNG({ width: W, height: H });
   fillPngRect(png, 0, 0, W, H, [26, 22, 28]);
 
-  drawPngText(png, 28, 20, 'WAY BACK HOME - PHASE V3-1 COMPLETE 38-SPRITE AND 14-UI CONTACT SHEET', [255, 240, 153], 3);
+  drawPngText(png, 28, 20, 'WAY BACK HOME - PHASE V4-1 COMPLETE 37-SPRITE AND 14-UI CONTACT SHEET', [255, 240, 153], 3);
 
   // Row A: Bespoke 240x84 Logo (at 3x = 720x252 on starry night AND checker) + 32-Color Palette Swatches
   drawPngText(png, 28, 56, 'WAY_BACK_HOME_LOGO 240X84 - 3X ON STARRY ENDING SKY', [245, 222, 192], 2);
@@ -3768,6 +3771,7 @@ function buildContactSheet(spriteCanvases, uiCanvases) {
     drawPngText(png, bx, by, key, [255, 240, 153], 2);
     const sub =
       key === 'father' ? 'D-L-R-U + ROW4 WAVE 4X' :
+      key === 'prodigal_ragged' ? 'D-L-R-U + ROW4 KNEEL 4X' :
       key === 'bouncer_guard' ? 'NEW V3 LANTERN GUARD 4X' : 'IDLE WALK1 WALK2 D-L-R-U 4X';
     drawPngText(png, bx, by + 16, sub, [207, 199, 190], 1);
     blitMagnifiedWithChecker(png, spriteCanvases[key], bx, by + 30, 4);
@@ -3815,7 +3819,6 @@ function buildContactSheet(spriteCanvases, uiCanvases) {
     { key: 'current_tile', x: 820, sub: 'D-L-R-U STREAM 3X4' },
     { key: 'hay_shelter', x: 1080, sub: 'R0 CURTAIN / R1 HAY 2X2' },
     { key: 'rolling_barrel', x: 1400, sub: 'R0 WINE CASK / R1 BOULDER 4X2' },
-    { key: 'memory_lantern', x: 1840, sub: 'UNLIT - LIT 1 - LIT 2' },
   ];
   for (const p of v3Row1) {
     drawPngText(png, p.x, v3Y1 + 24, p.key, [245, 222, 192], 2);
@@ -3930,7 +3933,14 @@ function writeSpritesManifest() {
     sprites: {
       // 1..8 Characters & NPCs
       prodigal_rich:     charManifestEntry('prodigal_rich', 'character', 8),
-      prodigal_ragged:   charManifestEntry('prodigal_ragged', 'character', 7),
+      prodigal_ragged:   charManifestEntry(
+        'prodigal_ragged',
+        'character',
+        7,
+        { offsetX: -6, offsetY: -8, width: 12, height: 10 },
+        { kneel: { row: 4, frames: [1, 2], idleFrame: 0, fps: 4 } },
+        5
+      ),
       prodigal_restored: charManifestEntry('prodigal_restored', 'character', 8),
       father:            charManifestEntry(
         'father',
@@ -4248,20 +4258,6 @@ function writeSpritesManifest() {
           squander_dissolve: { row: 1, frames: [2], idleFrame: 2, fps: 4 },
         },
       },
-      memory_lantern: {
-        file: '/assets/sprites/memory_lantern.png',
-        category: 'prop',
-        frameWidth: 24,
-        frameHeight: 32,
-        columns: 3,
-        rows: 1,
-        anchor: { x: 12, y: 28 },
-        hitbox: { offsetX: -10, offsetY: -10, width: 20, height: 14 },
-        animations: {
-          unlit: { row: 0, frames: [0], idleFrame: 0, fps: 1 },
-          lit:   { row: 0, frames: [1, 2], idleFrame: 1, fps: 6 },
-        },
-      },
     },
   };
 
@@ -4296,6 +4292,7 @@ export function main() {
 
     prodigal_ragged: buildHumanoidSheet({
       id: 'prodigal_ragged',
+      extraKneelRow: true, // Row 4 Stage 4-2 self-collapse kneel animation!
       slump: 2,
       narrowShoulders: true,
       hair: darkCurlyHair,
@@ -4495,7 +4492,6 @@ export function main() {
     rolling_barrel: buildRollingBarrelSheet(),
     sand_whirlwind: buildSandWhirlwindSheet(),
     guilt_echo: buildGuiltEchoSheet(),
-    memory_lantern: buildMemoryLanternSheet(),
   };
 
   for (const [key, canvas] of Object.entries(spriteCanvases)) {

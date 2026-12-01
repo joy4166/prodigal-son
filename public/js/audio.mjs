@@ -291,6 +291,15 @@ export class ChiptuneAudio {
           this.triggerTone(f, 0.22, i < 4 ? 'square' : 'triangle', 0.065, i * 0.085);
         });
         break;
+      case 'luxury_pickup':
+        [587.33, 739.99, 880.0, 1174.66, 1479.98].forEach((f, i) => {
+          this.triggerTone(f, 0.14, i < 3 ? 'square' : 'triangle', 0.058, i * 0.045);
+        });
+        break;
+      case 'bill_bomb':
+        this.triggerTone(196.0, 0.22, 'sawtooth', 0.085, 0, 58.0);
+        this.triggerTone(311.13, 0.18, 'sawtooth', 0.07, 0.04, 155.56);
+        break;
       case 'coin_leech':
         this.triggerTone(987.77, 0.07, 'square', 0.055, 0);
         this.triggerTone(659.25, 0.11, 'sawtooth', 0.06, 0.06);
@@ -358,6 +367,10 @@ export class ChiptuneAudio {
         this.triggerTone(349.23, 0.08, 'sawtooth', 0.065, 0);
         this.triggerTone(233.08, 0.14, 'sawtooth', 0.065, 0.06);
         break;
+      case 'thorn_stun':
+        this.triggerTone(392.0, 0.09, 'sawtooth', 0.075, 0, 196.0);
+        this.triggerTone(293.66, 0.18, 'square', 0.06, 0.11, 207.65);
+        break;
       case 'whirlwind_teleport':
         [392.0, 493.88, 587.33, 783.99, 987.77].forEach((f, i) => {
           this.triggerTone(f, 0.14, 'triangle', 0.055, i * 0.055);
@@ -382,9 +395,10 @@ export class ChiptuneAudio {
           this.triggerTone(f, 0.24, 'sawtooth', 0.075, i * 0.11);
         });
         break;
-      case 'lantern_purify':
-        [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((f, i) => {
-          this.triggerTone(f, 0.24, 'triangle', 0.065, i * 0.06);
+      case 'self_collapse':
+        this.triggerTone(110.0, 0.28, 'sawtooth', 0.08, 0, 48.0);
+        [261.63, 233.08, 196.0, 146.83].forEach((f, i) => {
+          this.triggerTone(f, 0.24, 'triangle', 0.062, 0.05 + i * 0.11);
         });
         break;
       case 'gate_light_burst':

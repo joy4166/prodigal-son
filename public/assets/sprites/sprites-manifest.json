@@ -105,7 +105,7 @@
       "frameWidth": 24,
       "frameHeight": 32,
       "columns": 3,
-      "rows": 4,
+      "rows": 5,
       "anchor": {
         "x": 12,
         "y": 28
@@ -160,6 +160,15 @@
           ],
           "idleFrame": 0,
           "fps": 7
+        },
+        "kneel": {
+          "row": 4,
+          "frames": [
+            1,
+            2
+          ],
+          "idleFrame": 0,
+          "fps": 4
         }
       }
     },
@@ -1801,43 +1810,6 @@
           ],
           "idleFrame": 2,
           "fps": 4
-        }
-      }
-    },
-    "memory_lantern": {
-      "file": "/assets/sprites/memory_lantern.png",
-      "category": "prop",
-      "frameWidth": 24,
-      "frameHeight": 32,
-      "columns": 3,
-      "rows": 1,
-      "anchor": {
-        "x": 12,
-        "y": 28
-      },
-      "hitbox": {
-        "offsetX": -10,
-        "offsetY": -10,
-        "width": 20,
-        "height": 14
-      },
-      "animations": {
-        "unlit": {
-          "row": 0,
-          "frames": [
-            0
-          ],
-          "idleFrame": 0,
-          "fps": 1
-        },
-        "lit": {
-          "row": 0,
-          "frames": [
-            1,
-            2
-          ],
-          "idleFrame": 1,
-          "fps": 6
         }
       }
     }

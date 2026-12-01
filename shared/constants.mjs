@@ -1,7 +1,7 @@
 // shared/constants.mjs
-// Authoritative v3.1 shared constants, 8-substage topology, 35 entity hitboxes,
+// Authoritative v4.1 shared constants, 8-substage topology, 34 entity hitboxes,
 // DIR_BIT bitmask helpers, SPLIT_PAD_ORDER adaptive tablet pad helper,
-// 12-gimmick & 3-act climax parameters, digit-aware Korean subject particle,
+// 11-gimmick & climax parameters, digit-aware Korean subject particle,
 // and deterministic mulberry32 Fisher-Yates 8-stage role schedule.
 
 export const GAME_WIDTH = 320;          // 논리 뷰포트 너비 (20 타일)
@@ -15,6 +15,7 @@ export const MAP_PIXEL_HEIGHT = MAP_TILE_HEIGHT * TILE_SIZE; // 768 px
 
 export const TICK_RATE = 30;            // 서버 물리 시뮬레이션 (30Hz, 33.333ms)
 export const SNAPSHOT_RATE = 20;        // 클라이언트 스냅샷 브로드캐스트 (20Hz, 50ms)
+export const OBJECTIVE_HINT_STALL_SEC = 12; // 목표 진행 정체 시 바닥 힌트 발자국 페이드인 임계(초)
 
 export const ROOM_STATES = Object.freeze(['LOBBY', 'PLAYING', 'COMPLETE']);
 
@@ -130,6 +131,7 @@ export const SIM_PHASES = Object.freeze([
   'FALLING_TO_STAGE2',          // Stage 1-2 추락 하위 호환 별칭
   'STAGE2_MIRAGE_CLIMAX',       // Stage 2-2 아버지+집 환영 모래 붕괴 및 동시 회개 다짐 대기
   'REPENTANCE_PROMPT',          // Stage 3-2 회개의 마루 도달 (풍압 정지 & 동시 회개 대기)
+  'SELF_COLLAPSE',              // Stage 4-2 자발적 무릎 꿇림 2박자 절망 연출 (96 그림자 포위 직전)
   'ENCIRCLEMENT_STUN',          // Stage 4-2 96개 정죄의 그림자 전면 암전 포위 (3.2s 집결 + 2.6s 홀드)
   'FATHER_RESCUE',              // Stage 4-2 수직 황금 은혜의 빛길(3.0s 질주) + 0.4s 포옹 프리즈 + 3.7s 새벽 노을 파동
   'RESTORATION_CUTSCENE',       // Stage 4-2 12.0s (대사당 4.0s × 3줄) 회복 예복·가락지·잔칫집 입장 컷신
@@ -167,6 +169,8 @@ export function normalizePromptId(rawPromptId) {
 
 export const FX_EVENTS = Object.freeze({
   WEALTH_DEPOSIT: 'WEALTH_DEPOSIT',
+  LUXURY_PICKUP: 'LUXURY_PICKUP',
+  BILL_BOMB: 'BILL_BOMB',
   COIN_LEECH: 'COIN_LEECH',
   DEBT_HIT: 'DEBT_HIT',
   BANKRUPT: 'BANKRUPT',
@@ -186,14 +190,14 @@ export const FX_EVENTS = Object.freeze({
   TRAP_ALERT: 'TRAP_ALERT',
   CACTUS_BOUNCE: 'CACTUS_BOUNCE',
   THORN_PRICK: 'CACTUS_BOUNCE',
+  THORN_STUN: 'THORN_STUN',
   WHIRLWIND_TELEPORT: 'WHIRLWIND_TELEPORT',
   MIRAGE_FADE: 'MIRAGE_FADE',
   SHADOW_HIT: 'SHADOW_HIT',
   GUILT_HIT: 'SHADOW_HIT',
   GUILT_ECHO_HIT: 'GUILT_ECHO_HIT',
   GUILT_OVERWHELM: 'GUILT_OVERWHELM',
-  LANTERN_PURIFY: 'LANTERN_PURIFY',
-  LANTERN_CLEANSE: 'LANTERN_PURIFY',
+  SELF_COLLAPSE: 'SELF_COLLAPSE',
   GATE_LIGHT_BURST: 'GATE_LIGHT_BURST',
   GRACE_PATH_CLEAVE: 'GRACE_PATH_CLEAVE',
   FATHER_RESCUE: 'FATHER_RESCUE',
@@ -209,7 +213,6 @@ export const VALID_FX_EVENTS = Object.freeze([
     'THORN_PRICK',
     'TRIPLE_SHOCKWAVE',
     'GUILT_HIT',
-    'LANTERN_CLEANSE',
   ]),
 ]);
 
@@ -259,7 +262,7 @@ export const PLAYER_HITBOX = Object.freeze({
   height: 10,
 });
 
-// 35종 월드 엔티티 히트박스 (sprites-manifest.json v3 바이트 단위 1:1 일치)
+// 34종 월드 엔티티 히트박스 (sprites-manifest.json v3 바이트 단위 1:1 일치)
 export const ENTITY_HITBOXES = Object.freeze({
   // 기존 25종
   temptress:        Object.freeze({ offsetX: -6,  offsetY: -8,  width: 12, height: 10 }),
@@ -288,7 +291,7 @@ export const ENTITY_HITBOXES = Object.freeze({
   crumble_tile:     Object.freeze({ offsetX: -7,  offsetY: -7,  width: 14, height: 14 }),
   trap_ambush:      Object.freeze({ offsetX: -8,  offsetY: -8,  width: 16, height: 16 }),
 
-  // v3.1 신규 10종 (12대 기믹 완전체)
+  // v3.1 신규 9종 (11대 기믹)
   timed_switch:     Object.freeze({ offsetX: -8,  offsetY: -8,  width: 16, height: 12 }),
   timed_gate:       Object.freeze({ offsetX: -16, offsetY: -14, width: 32, height: 16 }),
   slippery_puddle:  Object.freeze({ offsetX: -8,  offsetY: -8,  width: 16, height: 16 }),
@@ -298,7 +301,6 @@ export const ENTITY_HITBOXES = Object.freeze({
   rolling_barrel:   Object.freeze({ offsetX: -9,  offsetY: -9,  width: 18, height: 14 }),
   sand_whirlwind:   Object.freeze({ offsetX: -10, offsetY: -10, width: 20, height: 16 }),
   guilt_echo:       Object.freeze({ offsetX: -8,  offsetY: -9,  width: 16, height: 12 }),
-  memory_lantern:   Object.freeze({ offsetX: -10, offsetY: -10, width: 20, height: 14 }),
 });
 
 export const PHYSICS = Object.freeze({
@@ -339,7 +341,7 @@ export const MAP_REQUIREMENTS_V4 = Object.freeze({
   MIN_TOTAL_BFS_PX: 9600,               // 8개 서브스테이지 합산 >= 9,600 px (8~11분 플레이타임)
   MIN_GLOBAL_DIR_SHARE: 0.15,           // 8개 맵 합산 UP/DOWN/LEFT/RIGHT 각 방향 비중 >= 15%
   STAGE2_MIN_CAROB_COUNT: 10,           // Stage 2 맵당 10~12개 carob_pod 배치
-  STAGE2_MIN_MAIN_PATH_CAROBS: 8,       // 최소 8개는 본선 주 경로 위에 직접 배치!
+  STAGE2_MAIN_PATH_CAROBS: 0,           // R3: 본선 주 경로 위 자유 열매 0개 (반드시 2개 입구 돼지우리 루프 내부에만 배치)
 });
 
 export const STAGE_CONFIG = Object.freeze({
@@ -352,8 +354,15 @@ export const STAGE_CONFIG = Object.freeze({
   STAGE_1: Object.freeze({
     BASE_DEBT_HIT: 4_500_000,
     DEBT_GROWTH_BASE: 1.55,
+    LUXURY_SPEED_BOOST_SEC: 2.4,
+    LUXURY_SPEED_MULT: 1.28,
+    BILL_BOMB_DELAY_SEC: 2.2,
+    BILL_BOMB_BASE_AMOUNT: 8_500_000,
+    BILL_BOMB_ADDICTION_MULT: 1.52,
     LEECH_AGGRO_RADIUS: 125,
-    LEECH_CHASE_SPEED: 48,              // v4.0 교육용 완화 속도 (48 px/s)
+    LEECH_CHASE_SPEED: 48,
+    LEECH_SPEED_PER_STACK: 6,
+    LEECH_AGGRO_PER_STACK: 10,
     LEECH_COOLDOWN_SEC: 2.2,
     CLIMAX_TRIGGER_DIST: 76,
     CLIMAX_TARGET_DEBT: -9_999_999,
@@ -366,18 +375,18 @@ export const STAGE_CONFIG = Object.freeze({
   STAGE_2: Object.freeze({
     INITIAL_HUNGER: 100,
     MAX_HUNGER: 100,
-    HUNGER_DRAIN_PER_SEC: 2.6,          // v4.0 완화: 2.6/s (열매 없이도 ~38초 생존)
-    MIN_SPEED_FACTOR: 0.72,             // v4.0 완화: 배고파도 최소 72% (60.5 px/s) 보장
+    HUNGER_DRAIN_PER_SEC: 4.5,          // R3: 실제 긴장감 있는 허기 감소 (4.2~4.8/s)
+    MIN_SPEED_FACTOR: 0.72,
     MAX_SPEED_DELTA: 0.28,
-    CAROB_RESTORE: 36,                  // v4.0 상향: +36 회복
-    CAROB_RESPAWN_SEC: 6.0,             // 6.0초마다 빠른 재생성
+    CAROB_RESTORE: 36,
+    CAROB_RESPAWN_SEC: 6.0,
     STARVATION_GRACE_SEC: 2.0,
     RESPAWN_INVULN_SEC: 1.5,
     PIG_LAUNCH_DIST_PX: 52,
     PIG_LAUNCH_DURATION_SEC: 0.50,
     PIG_LAUNCH_HUNGER_PENALTY: 6,
-    PURSUER_SPAWN_DELAY_SEC: 4.0,
-    PURSUER_SPEED: 40,                  // v4.0 완화: 40 px/s (최저 속도 플레이어보다 항상 느림)
+    PURSUER_SPAWN_DELAY_SEC: 1.7,       // R3: 1.5~2.0s 내 즉각 추심원 등장
+    PURSUER_SPEED: 74,                  // R3: 72~76 px/s 실전 추격 속도
     PURSUER_PIG_HIT_PAUSE_SEC: 1.2,
     PURSUER_LEASH_CAP_PX: 240,
     CHECKPOINT1_TARGET_RATIO: 0.32,
@@ -385,18 +394,22 @@ export const STAGE_CONFIG = Object.freeze({
     MIN_CP2_TO_MIRAGE_BFS_PX: 240,
     MIRAGE_FATHER_TRIGGER_DIST: 36,
     MIRAGE_CRUMBLE_LEAD_SEC: 1.8,
-    MERCY_DRAIN_STEP: 0.4,              // 재시도(stageRetries) 1회당 허기 감소량 -0.4/s (하한 1.4/s)
-    MERCY_PURSUER_SPEED_STEP: 5,        // 재시도 1회당 추심원 속도 -5 px/s (하한 26 px/s)
-    MERCY_PURSUER_DELAY_STEP_SEC: 1.5,  // 재시도 1회당 추심원 재등장 유예 +1.5s
-    MERCY_DISABLE_PURSUER_RETRIES: 3,   // 3회 이상 리셋 시 추심원 비활성화 (100% 완주 보장)
+    MERCY_START_RETRY: 2,               // R3: 첫 시도·1차 재도전은 풀 긴장감 유지, 2회 이상 실패 시 자비 완화 시작
+    MERCY_DRAIN_STEP: 0.6,
+    MERCY_PURSUER_SPEED_STEP: 8,
+    MERCY_PURSUER_DELAY_STEP_SEC: 1.0,
+    MERCY_DISABLE_PURSUER_RETRIES: 3,
   }),
 
   STAGE_3: Object.freeze({
     SANDSTORM_PERIOD_SEC: 5.0,
     SANDSTORM_WARN_SEC: 1.2,
-    SANDSTORM_PUSH_SPEED: 24,           // v4.0 완화: 24 px/s 부드러운 광야 바람
-    CACTUS_KNOCKBACK_PX: 32,
-    CACTUS_STAGGER_SEC: 0.24,
+    SANDSTORM_PUSH_SPEED: 55,           // R3: 52~58 px/s 강한 사막 돌풍 풍압
+    CACTUS_KNOCKBACK_PX: 36,
+    CACTUS_STAGGER_SEC: 0.8,            // R3: 0.75~0.9s 가시벽 경직 스턴
+    CACTUS_REPEAT_HIT_WINDOW_SEC: 4.5,
+    CACTUS_REPEAT_HIT_THRESHOLD: 3,
+    CACTUS_REPEAT_PUSHBACK_PX: 76,
     WHIRLWIND_CONDENSE_SEC: 1.2,
     WHIRLWIND_ACTIVE_SEC: 4.5,
     WHIRLWIND_FADE_SEC: 0.8,
@@ -425,9 +438,10 @@ export const STAGE_CONFIG = Object.freeze({
     GUILT_TAP_REDUCE_SEC: 0.22,         // 슬롯별 Rising-Edge 탭 1회당 0.22s 단축
     GUILT_POST_KNEEL_RESET: 45,
     GUILT_POST_KNEEL_IMMUNE_SEC: 1.4,   // 기상 직후 1.4s 죄책감·넉백 면역
-    LANTERN_CLEANSE_AMOUNT: 60,
-    LANTERN_REPEL_RADIUS_PX: 120,
-    LANTERN_SAFE_AURA_PX: 44,
+    SELF_COLLAPSE_BEAT1_SEC: 1.8,
+    SELF_COLLAPSE_BEAT2_SEC: 2.0,
+    SELF_COLLAPSE_TOTAL_SEC: 3.8,
+    SELF_COLLAPSE_SHAKE_MS: 650,
     CLIMAX_TRIGGER_DIST: 88,
     CLIMAX_HORDE_TOTAL: 96,             // 96개 정죄의 그림자 전면 암전
     GRACE_PATH_WIDTH_PX: 56,            // 폭 56px 수직 황금 은혜의 빛길
@@ -450,30 +464,30 @@ export const STAGE_CONFIG = Object.freeze({
 export const STAGE_2_V4_BALANCE = STAGE_CONFIG.STAGE_2;
 export const STAGE_3_V4_BALANCE = STAGE_CONFIG.STAGE_3;
 
-// NARRATIVE_SCRIPT.md v4.0 §2.1 8개 서브스테이지 미션 브리핑 단일 진실 공급원 (전 항목 1줄 <= 18자)
+// NARRATIVE_SCRIPT.md v4.1 8개 서브스테이지 미션 브리핑 단일 진실 공급원 (전 항목 1줄 <= 18자)
 export const STAGE_BRIEFINGS = Object.freeze({
   STAGE_1_1: Object.freeze({
     stageTitle: '1-1장: 먼 나라 연회 골목',
-    objective: '노란 발판을 밟아 문을 여세요!',
-    warning: '거짓 친구와 술상을 피하세요!',
+    objective: '황금 잔치와 보너스를 즐겨요!',
+    warning: '반짝이는 보너스마다 빨라져요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_1_2: Object.freeze({
     stageTitle: '1-2장: 황금 왕좌의 전당',
-    objective: '문을 열고 북쪽 왕좌로 가세요!',
-    warning: '붉은 원에 닿으면 돈이 줄어요!',
+    objective: '연회장을 지나 왕좌로 올라가요!',
+    warning: '끝없는 잔치가 앞길을 기다려요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_2_1: Object.freeze({
     stageTitle: '2-1장: 진흙탕 돼지우리',
-    objective: '열매를 먹으며 우리를 탈출하세요!',
+    objective: '우리 속 열매를 챙겨 탈출하세요!',
     warning: '돼지와 빚쟁이를 피해 달리세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_2_2: Object.freeze({
     stageTitle: '2-2장: 배고픈 메마른 언덕',
     objective: '열매를 먹으며 언덕으로 가세요!',
-    warning: '황금 발자국을 따라가면 쉬워요!',
+    warning: '빚쟁이를 피해 언덕을 오르세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_3_1: Object.freeze({
@@ -485,13 +499,13 @@ export const STAGE_BRIEFINGS = Object.freeze({
   STAGE_3_2: Object.freeze({
     stageTitle: '3-2장: 신기루 사막 언덕',
     objective: '신기루를 지나 언덕에 오르세요!',
-    warning: '황금 발자국만 따라 걸으세요!',
+    warning: '회오리와 가시벽을 조심하세요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_4_1: Object.freeze({
     stageTitle: '4-1장: 어두운 골짜기',
-    objective: '길가의 등불을 켜며 나아가세요!',
-    warning: '등불을 켜면 마음이 밝아져요!',
+    objective: '그림자를 피해 문을 여세요!',
+    warning: '부딪히면 죄책감이 쌓여요!',
     promptId: PROMPT_IDS.STAGE_BRIEFING_CONFIRM,
   }),
   STAGE_4_2: Object.freeze({
@@ -757,6 +771,17 @@ export function calculateStage1DebtDrain(temptationHits) {
   return Math.round(
     STAGE_CONFIG.STAGE_1.BASE_DEBT_HIT *
       Math.pow(STAGE_CONFIG.STAGE_1.DEBT_GROWTH_BASE, Math.max(0, temptationHits))
+  );
+}
+
+/**
+ * Stage 1 사치 중독 스택 기반 지연 청구서 폭탄 차감액 계산
+ */
+export function calculateStage1BillBomb(addictionStacks) {
+  const stacks = Math.max(1, Number(addictionStacks) || 1);
+  return Math.round(
+    STAGE_CONFIG.STAGE_1.BILL_BOMB_BASE_AMOUNT *
+      Math.pow(STAGE_CONFIG.STAGE_1.BILL_BOMB_ADDICTION_MULT, stacks - 1)
   );
 }
 

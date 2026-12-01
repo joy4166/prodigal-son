@@ -699,12 +699,20 @@ img {
   min-width: 0;
 }
 
+.slot-nickname {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .slot-badge {
   font-size: 0.72rem;
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--r1-ink);
   color: var(--r2-parchment);
+  flex-shrink: 0;
 }
 
 .slot-host-tag {
@@ -714,6 +722,7 @@ img {
   background: var(--r4-gold);
   color: var(--r1-ink);
   font-weight: 700;
+  flex-shrink: 0;
 }
 
 .slot-arrows {
@@ -748,8 +757,20 @@ img {
 /* ========================================================================== */
 
 .nds-shell {
+  position: relative;
   justify-content: space-between;
   background: var(--r1-ink);
+}
+
+.fx-overlay-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 40;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 /* 1. Top Header & Gauge Bar (0px stage-title truncation even on 360x660!) */
@@ -899,7 +920,29 @@ img {
 
 .hud-stat-chip.is-wealth-pulse {
   color: var(--r4-sparkle);
-  transform: scale(1.05);
+  text-shadow: 0 0 8px rgba(255, 240, 153, 0.9), 0 0 14px rgba(247, 200, 68, 0.72);
+  animation: wealthPulseImpact 0.42s cubic-bezier(0.22, 1, 0.36, 1) infinite alternate;
+}
+
+.hud-stat-chip.is-coin-impact {
+  color: var(--r2-cream);
+  filter: drop-shadow(0 0 12px rgba(255, 240, 153, 0.98));
+  transform: scale(1.13);
+}
+
+@keyframes wealthPulseImpact {
+  0% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 2px rgba(255, 240, 153, 0.45));
+  }
+  55% {
+    transform: scale(1.11);
+    filter: drop-shadow(0 0 10px rgba(255, 240, 153, 0.98));
+  }
+  100% {
+    transform: scale(1.05);
+    filter: drop-shadow(0 0 6px rgba(247, 200, 68, 0.85));
+  }
 }
 
 .hud-stat-chip.is-debt-flash {
@@ -925,6 +968,7 @@ img {
 
 .hud-meter-track {
   flex: 1 1 auto;
+  min-width: 0;
   height: 10px;
   background: var(--r1-ink);
   border: 1px solid var(--r3-clay);
@@ -1032,7 +1076,7 @@ img {
   border-radius: 4px;
   padding: 2px 6px;
   color: var(--r2-cream);
-  font-size: 0.72rem;
+  font-size: clamp(0.625rem, 1.8vw, 0.72rem);
   font-weight: 700;
   line-height: 1.15;
   white-space: nowrap;
@@ -1051,7 +1095,7 @@ img {
   border-radius: 4px;
   padding: 2px 6px;
   color: var(--r4-sparkle);
-  font-size: 0.72rem;
+  font-size: clamp(0.625rem, 1.8vw, 0.72rem);
   font-weight: 700;
   line-height: 1.15;
   white-space: nowrap;
@@ -1098,9 +1142,12 @@ img {
   bottom: 8px;
   left: 50% !important;
   transform: translateX(-50%);
-  width: min(88%, 272px);
-  max-width: min(88%, 272px);
+  width: min(90%, 336px);
+  max-width: min(90%, 336px);
+  max-height: 36%;
+  overflow-y: auto;
   text-align: center;
+  transition: none;
 }
 
 .bubble-speaker {
@@ -1134,16 +1181,17 @@ img {
 /* Pre-Stage Mission Briefing Overlay */
 .stage-briefing-overlay {
   position: absolute;
-  inset: 10px;
+  inset: clamp(6px, 2cqh, 10px);
   z-index: 16;
   background: rgba(18, 13, 20, 0.92);
   border: 2px solid var(--r4-gold);
   border-radius: 8px;
-  padding: clamp(8px, 2.2cqh, 14px) clamp(10px, 3cqw, 16px);
+  padding: clamp(6px, 2cqh, 14px) clamp(10px, 3cqw, 16px);
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: clamp(6px, 1.8cqh, 10px);
+  justify-content: safe center;
+  gap: clamp(4px, 1.4cqh, 10px);
+  overflow-y: auto;
   box-shadow: 0 10px 26px rgba(18, 13, 20, 0.85);
   pointer-events: none;
 }
@@ -1228,7 +1276,7 @@ img {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 7px 10px;
+  padding: clamp(5px, 1.5cqh, 7px) 10px;
   border-radius: 6px;
   background: rgba(58, 39, 36, 0.62);
   border: 1px solid var(--r4-burnished);
@@ -1263,15 +1311,15 @@ img {
 }
 
 .briefing-arrow-chip {
-  min-width: 46px;
-  min-height: 44px;
+  min-width: 44px;
+  min-height: clamp(32px, 10cqh, 42px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  font-size: 0.96rem;
+  font-size: 0.92rem;
   font-weight: 700;
-  padding: 6px 12px;
+  padding: 4px 10px;
   border-radius: 6px;
   border: 2px solid var(--r4-sparkle);
   background: var(--r4-gold);
@@ -1282,9 +1330,9 @@ img {
 
 .briefing-arrow-chip.is-solo {
   min-width: 0;
-  min-height: 44px;
+  min-height: clamp(32px, 10cqh, 42px);
   gap: 4px;
-  padding: 6px 10px;
+  padding: 4px 10px;
   font-size: 0.8rem;
 }
 
@@ -1764,6 +1812,8 @@ img {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+  max-height: 76px;
+  overflow-y: auto;
 }
 
 .sync-slot-pill {
@@ -1773,6 +1823,10 @@ img {
   background: var(--r1-ink);
   border: 1px solid var(--r1-umber);
   color: var(--r2-parchment);
+  max-width: calc(50% - 3px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sync-slot-pill.is-ready {
@@ -2277,6 +2331,7 @@ dialog::backdrop {
 }
 
 .lb-modal-dialog {
+  margin: auto;
   padding: 0;
   border: 2px solid var(--r4-gold);
   border-radius: 10px;
@@ -2395,6 +2450,7 @@ dialog::backdrop {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  min-height: 0;
 }
 
 /* Zero-Horizontal-Clip Responsive Leaderboard Table */

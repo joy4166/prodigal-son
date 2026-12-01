@@ -1,11 +1,22 @@
 // scripts/generate-maps.mjs
-// V3.2 Procedural 8-Tileset, 8 Loop-Safe 48x48 2D Map JSON, 12-Gimmick Layout & Mathematical Proof Generator
-// Pure Node.js ESM using pngjs — strictly adheres to docs/ART_BIBLE.md v3.1, docs/MASTER_PLAN.md v3.1 & docs/NARRATIVE_SCRIPT.md v3.1.
+// V4.1 Procedural 8-Tileset, 8 Loop-Safe 48x48 2D Map JSON & Chapter-Diverse Gimmick Generator
+// Pure Node.js ESM using pngjs — delegates verification to scripts/map-proofs.mjs and consumes shared/constants.mjs SSOT.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PNG } from 'pngjs';
+import {
+  ENTITY_HITBOXES,
+  MAP_TILE_HEIGHT,
+  MAP_TILE_WIDTH,
+  TILE_SIZE,
+  getWorldAABB,
+} from '../shared/constants.mjs';
+import {
+  assertAggregateMapMetrics,
+  verifyAndAnnotateMapBfs,
+} from './map-proofs.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -50,54 +61,6 @@ const RGB_MAP = new Map(
     ],
   ])
 );
-
-// Authoritative V3.1 35 Entity Hitboxes (MASTER_PLAN.md v3.1 §2.3 & ART_BIBLE.md v3.1 §3.1 byte-identical)
-const V3_HITBOXES = Object.freeze({
-  temptress:        { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  false_friend:     { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  party_dancer:     { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  wine_table:       { offsetX: -13, offsetY: -12, width: 26, height: 14 },
-  feast_cart:       { offsetX: -13, offsetY: -12, width: 26, height: 14 },
-  luxury_chest:     { offsetX: -9,  offsetY: -12, width: 18, height: 14 },
-  throne:           { offsetX: -18, offsetY: -22, width: 36, height: 24 },
-  pig:              { offsetX: -8,  offsetY: -10, width: 16, height: 10 },
-  creditor:         { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  pursuer_creditor: { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  carob_pod:        { offsetX: -7,  offsetY: -10, width: 14, height: 12 },
-  cactus:           { offsetX: -7,  offsetY: -10, width: 14, height: 12 },
-  dust_devil:       { offsetX: -8,  offsetY: -10, width: 16, height: 12 },
-  mirage_house:     { offsetX: -18, offsetY: -24, width: 36, height: 28 },
-  mirage_room:      { offsetX: -18, offsetY: -24, width: 36, height: 28 },
-  mirage_food:      { offsetX: -18, offsetY: -24, width: 36, height: 28 },
-  mirage_smile:     { offsetX: -18, offsetY: -24, width: 36, height: 28 },
-  accuser_shadow:   { offsetX: -7,  offsetY: -9,  width: 14, height: 11 },
-  father:           { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  elder_brother:    { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  banquet_table:    { offsetX: -20, offsetY: -16, width: 40, height: 18 },
-  switch_plate:     { offsetX: -8,  offsetY: -8, width: 16, height: 12 },
-  gate_door:        { offsetX: -16, offsetY: -14, width: 32, height: 16 },
-  crumble_tile:     { offsetX: -7,  offsetY: -7,  width: 14, height: 14 },
-  trap_ambush:      { offsetX: -8,  offsetY: -8,  width: 16, height: 16 },
-  timed_switch:     { offsetX: -8,  offsetY: -8,  width: 16, height: 12 },
-  timed_gate:       { offsetX: -16, offsetY: -14, width: 32, height: 16 },
-  slippery_puddle:  { offsetX: -8,  offsetY: -8,  width: 16, height: 16 },
-  current_tile:     { offsetX: -8,  offsetY: -8,  width: 16, height: 16 },
-  bouncer_guard:    { offsetX: -6,  offsetY: -8,  width: 12, height: 10 },
-  hay_shelter:      { offsetX: -14, offsetY: -12, width: 28, height: 16 },
-  rolling_barrel:   { offsetX: -9,  offsetY: -9,  width: 18, height: 14 },
-  sand_whirlwind:   { offsetX: -10, offsetY: -10, width: 20, height: 16 },
-  guilt_echo:       { offsetX: -8,  offsetY: -9,  width: 16, height: 12 },
-  memory_lantern:   { offsetX: -10, offsetY: -10, width: 20, height: 14 },
-});
-
-function getAABB(x, y, hb) {
-  return {
-    left: x + hb.offsetX,
-    right: x + hb.offsetX + hb.width,
-    top: y + hb.offsetY,
-    bottom: y + hb.offsetY + hb.height,
-  };
-}
 
 class TileCanvas {
   constructor(width, height) {
@@ -574,9 +537,9 @@ const SUB_STAGE_THEMES = {
 // 2. 48x48 (768x768px) Maze, Loop, Safety Alcove, Zone & Gate Carving Helpers
 // ============================================================================
 
-const MAP_W = 48;
-const MAP_H = 48;
-const MACRO_COORDS = [6, 15, 24, 33, 42]; // Centerlines: 4-tile (64px) corridors [c-2 .. c+1], 5-tile (80px) solid islands!
+const MAP_W = MAP_TILE_WIDTH;
+const MAP_H = MAP_TILE_HEIGHT;
+const MACRO_COORDS = [6, 15, 24, 33, 42]; // Centerlines: 5-tile (80px) corridors [c-2 .. c+2], 4-tile (64px) solid islands!
 
 function stageFileStem(stageId) {
   return stageId.toLowerCase().replace(/^stage_/, 'stage');
@@ -723,7 +686,7 @@ function carveWindbreakPocket(layers, { orient, gx, gy, offsetTiles = 0, side = 
 
 /**
  * Carves a >= 32px deep (2-tile x 3-tile = 32x48px) Safety Alcove / Shelter Bay alongside a corridor
- * for `rolling_barrel`, `hay_shelter`, or roadside `memory_lantern` shrines!
+ * for `rolling_barrel` or `hay_shelter`.
  */
 function carveDeepSafetyAlcove(layers, gx, gy, orient, side = 1, offsetTiles = 0, floorId = 5) {
   const cx = macroToTile(gx);
@@ -820,7 +783,277 @@ function placeWallCactusStrip(layers, idPrefix, gx, gy, orient, side = 1, offset
   return list;
 }
 
-function installNorthSouthGateChoke(layers, gFrom, gTo, gateId, gateType = 'gate_door') {
+/**
+ * STAGE_1_2: Narrows a 5-tile banquet corridor into a 2-tile (32px) or 3-tile (48px)
+ * golden-carpeted banquet arch so centered `wine_table` / `feast_cart` / twin `luxury_chest`s
+ * are 100% unavoidable before reaching the Golden Throne.
+ */
+function carveBanquetFunnelArch(layers, gx, gy, orient, offsetTiles = 0, archWidthTiles = 2) {
+  const cx = macroToTile(gx);
+  const cy = macroToTile(gy);
+
+  if (orient === 'V') {
+    const midY = cy + offsetTiles;
+    if (archWidthTiles === 2) {
+      setTile(layers, cx - 3, midY, { prop: 8, solid: true });
+      setTile(layers, cx - 2, midY, { ground: 4, prop: 14, solid: true });
+      setTile(layers, cx - 1, midY, { ground: 3, prop: 0, solid: false });
+      setTile(layers, cx, midY, { ground: 3, prop: 0, solid: false });
+      setTile(layers, cx + 1, midY, { ground: 4, prop: 15, solid: true });
+      setTile(layers, cx + 2, midY, { prop: 8, solid: true });
+      setTile(layers, cx + 3, midY, { prop: 8, solid: true });
+      return { x: cx * 16, y: midY * 16 + 8 };
+    }
+    setTile(layers, cx - 3, midY, { prop: 8, solid: true });
+    setTile(layers, cx - 2, midY, { ground: 4, prop: 14, solid: true });
+    setTile(layers, cx - 1, midY, { ground: 3, prop: 0, solid: false });
+    setTile(layers, cx, midY, { ground: 3, prop: 0, solid: false });
+    setTile(layers, cx + 1, midY, { ground: 3, prop: 0, solid: false });
+    setTile(layers, cx + 2, midY, { ground: 4, prop: 15, solid: true });
+    setTile(layers, cx + 3, midY, { prop: 8, solid: true });
+    return {
+      x: cx * 16 + 8,
+      y: midY * 16 + 8,
+      twinLeftX: cx * 16 - 4,
+      twinRightX: cx * 16 + 18,
+    };
+  }
+
+  const midX = cx + offsetTiles;
+  setTile(layers, midX, cy - 3, { prop: 8, solid: true });
+  setTile(layers, midX, cy - 2, { ground: 4, prop: 14, solid: true });
+  setTile(layers, midX, cy - 1, { ground: 3, prop: 0, solid: false });
+  setTile(layers, midX, cy, { ground: 3, prop: 0, solid: false });
+  setTile(layers, midX, cy + 1, { ground: 4, prop: 15, solid: true });
+  setTile(layers, midX, cy + 2, { prop: 8, solid: true });
+  setTile(layers, midX, cy + 3, { prop: 8, solid: true });
+  return { x: midX * 16 + 8, y: cy * 16 + 5 };
+}
+
+/**
+ * STAGE_2_1 & STAGE_2_2: Carves a U-shaped 2-entrance pigpen loop pocket off a corridor,
+ * separated by an 80x32px center divider wall so a 48px pursuer blocking one entrance
+ * always leaves the second entrance open. Places 2-3 `carob_pod`s (`> 48px` off main shortest paths)
+ * guarded by 1 `pig`.
+ */
+function carvePigpenLoopPocket(layers, {
+  gx, gy, orient = 'H', side = -1, idPrefix, carobCount = 3, pigSpeed = 52,
+}) {
+  const cx = macroToTile(gx);
+  const cy = macroToTile(gy);
+  const placements = [];
+
+  if (orient === 'H') {
+    const openY0 = side < 0 ? cy - 4 : cy + 3;
+    const openY1 = side < 0 ? cy - 3 : cy + 4;
+    const laneY0 = side < 0 ? cy - 6 : cy + 5;
+    const laneY1 = side < 0 ? cy - 5 : cy + 6;
+    const py = (side < 0 ? cy - 5 : cy + 6) * 16 + 8;
+
+    carveRect(layers, cx - 4, openY0, cx - 3, openY1, () => 1, true);
+    carveRect(layers, cx + 3, openY0, cx + 4, openY1, () => 1, true);
+    carveRect(layers, cx - 4, laneY0, cx + 4, laneY1, () => 5, true);
+    // Ensure both pocket entrances join a full-width corridor apron
+    carveRect(layers, cx - 4, cy - 2, cx + 4, cy + 2, (_tx, ty) => (ty >= cy - 1 && ty <= cy + 1 ? 3 : 1), true);
+
+    const xs = carobCount === 2
+      ? [(cx - 1) * 16, (cx + 2) * 16 + 8]
+      : [(cx - 2) * 16 - 4, cx * 16 + 8, (cx + 2) * 16 + 12];
+    for (let i = 0; i < xs.length; i += 1) {
+      placements.push({
+        id: `${idPrefix}_carob_${i + 1}`,
+        type: 'carob_pod',
+        x: xs[i],
+        y: py,
+        behavior: 'static',
+      });
+    }
+    placements.push({
+      id: `${idPrefix}_pig`,
+      type: 'pig',
+      x: cx * 16 + 8,
+      y: py,
+      behavior: 'patrol_x',
+      minX: (cx - 3) * 16 + 8,
+      maxX: (cx + 3) * 16 + 8,
+      speed: pigSpeed,
+    });
+    return placements;
+  }
+
+  const openX0 = side < 0 ? cx - 4 : cx + 3;
+  const openX1 = side < 0 ? cx - 3 : cx + 4;
+  const laneX0 = side < 0 ? cx - 6 : cx + 5;
+  const laneX1 = side < 0 ? cx - 5 : cx + 6;
+  const px = (side < 0 ? cx - 5 : cx + 6) * 16 + 8;
+
+  carveRect(layers, openX0, cy - 4, openX1, cy - 3, () => 1, true);
+  carveRect(layers, openX0, cy + 3, openX1, cy + 4, () => 1, true);
+  carveRect(layers, laneX0, cy - 4, laneX1, cy + 4, () => 5, true);
+
+  const ys = carobCount === 2
+    ? [(cy - 2) * 16, (cy + 2) * 16 + 8]
+    : [(cy - 2) * 16 - 4, cy * 16 + 8, (cy + 2) * 16 + 12];
+  for (let i = 0; i < ys.length; i += 1) {
+    placements.push({
+      id: `${idPrefix}_carob_${i + 1}`,
+      type: 'carob_pod',
+      x: px,
+      y: ys[i],
+      behavior: 'static',
+    });
+  }
+  placements.push({
+    id: `${idPrefix}_pig`,
+    type: 'pig',
+    x: px,
+    y: cy * 16 + 8,
+    behavior: 'patrol_y',
+    minY: (cy - 3) * 16 + 8,
+    maxY: (cy + 3) * 16 + 8,
+    speed: pigSpeed,
+  });
+  return placements;
+}
+
+/**
+ * STAGE_3_1 & STAGE_3_2: Lines BOTH walls of every straight canyon corridor segment
+ * with dense, zero-gap `cactus` thorn-wall belts while leaving the 48px center lane open.
+ */
+function lineStage3CanyonCactusBelts(layers, segments, existingPlacements, {
+  spawn, midCheckpoint, midCheckpoint2, goal, zones = [], whirlwindDropZones = [],
+}) {
+  const hb = ENTITY_HITBOXES.cactus;
+  const cacti = [];
+  const placedKeys = new Set();
+
+  const isTileWalkable = (tx, ty) =>
+    tx >= 0 && tx < MAP_W && ty >= 0 && ty < MAP_H && layers.collision[ty * MAP_W + tx] === 0;
+
+  const isRockOrRingNear = (px, py) => {
+    const tx0 = Math.max(0, Math.floor((px - 36) / TILE_SIZE));
+    const tx1 = Math.min(MAP_W - 1, Math.floor((px + 36) / TILE_SIZE));
+    const ty0 = Math.max(0, Math.floor((py - 36) / TILE_SIZE));
+    const ty1 = Math.min(MAP_H - 1, Math.floor((py + 36) / TILE_SIZE));
+    for (let ty = ty0; ty <= ty1; ty += 1) {
+      for (let tx = tx0; tx <= tx1; tx += 1) {
+        const pId = layers.props[ty * MAP_W + tx];
+        if (pId === 10 || pId === 13 || pId === 14 || pId === 15) {
+          if (Math.hypot(tx * TILE_SIZE + 8 - px, ty * TILE_SIZE + 8 - py) <= 36) return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const canPlaceCactus = (x, y) => {
+    const key = `${Math.round(x)},${Math.round(y)}`;
+    if (placedKeys.has(key)) return false;
+    const box = getWorldAABB(x, y, hb);
+    const tx0 = Math.floor(box.left / TILE_SIZE);
+    const tx1 = Math.floor((box.right - 0.001) / TILE_SIZE);
+    const ty0 = Math.floor(box.top / TILE_SIZE);
+    const ty1 = Math.floor((box.bottom - 0.001) / TILE_SIZE);
+    for (let ty = ty0; ty <= ty1; ty += 1) {
+      for (let tx = tx0; tx <= tx1; tx += 1) {
+        if (!isTileWalkable(tx, ty)) return false;
+      }
+    }
+    if (isRockOrRingNear(x, y)) return false;
+
+    for (const pt of [spawn, midCheckpoint, midCheckpoint2, goal]) {
+      if (pt && Math.hypot(x - pt.x, y - pt.y) < 58) return false;
+    }
+    for (const dz of whirlwindDropZones || []) {
+      if (Math.hypot(x - dz.x, y - dz.y) < 40) return false;
+    }
+    for (const z of zones || []) {
+      if (box.right > z.x - 2 && box.left < z.x + z.width + 2 && box.bottom > z.y - 2 && box.top < z.y + z.height + 2) {
+        return false;
+      }
+    }
+    for (const p of existingPlacements) {
+      if (p.type === 'rolling_barrel') {
+        const minBx = Math.min(p.startX, p.endX) - 36;
+        const maxBx = Math.max(p.startX, p.endX) + 36;
+        const minBy = Math.min(p.startY, p.endY) - 36;
+        const maxBy = Math.max(p.startY, p.endY) + 36;
+        if (x >= minBx && x <= maxBx && y >= minBy && y <= maxBy) return false;
+      } else if (p.type.startsWith('mirage_')) {
+        if (Math.hypot(x - p.x, y - p.y) < 52) return false;
+      } else if (
+        p.type === 'switch_plate' || p.type === 'timed_switch' ||
+        p.type === 'gate_door' || p.type === 'timed_gate' ||
+        p.type === 'crumble_tile'
+      ) {
+        if (Math.hypot(x - p.x, y - p.y) < 42) return false;
+      }
+    }
+    return true;
+  };
+
+  let idx = 1;
+  const pushCactus = (x, y) => {
+    if (!canPlaceCactus(x, y)) return;
+    placedKeys.add(`${Math.round(x)},${Math.round(y)}`);
+    cacti.push({
+      id: `cactus_belt_${idx++}`,
+      type: 'cactus',
+      x: Math.round(x),
+      y: Math.round(y),
+      behavior: 'static',
+    });
+  };
+
+  for (const [gA, gB] of segments) {
+    if (gA[0] === gB[0]) {
+      // Vertical canyon segment
+      const cx = macroToTile(gA[0]);
+      const yMin = Math.min(macroToTile(gA[1]), macroToTile(gB[1])) * TILE_SIZE + 28;
+      const yMax = Math.max(macroToTile(gA[1]), macroToTile(gB[1])) * TILE_SIZE - 12;
+      for (let py = yMin; py <= yMax; py += 10) {
+        const ty = Math.floor(py / TILE_SIZE);
+        if (!isTileWalkable(cx - 3, ty) && !isTileWalkable(cx - 3, ty - 1)) {
+          pushCactus((cx - 2) * TILE_SIZE + 8, py);
+        }
+        if (!isTileWalkable(cx + 3, ty) && !isTileWalkable(cx + 3, ty - 1)) {
+          pushCactus((cx + 2) * TILE_SIZE + 8, py);
+        }
+      }
+    } else if (gA[1] === gB[1]) {
+      // Horizontal canyon segment
+      const cy = macroToTile(gA[1]);
+      const xMin = Math.min(macroToTile(gA[0]), macroToTile(gB[0])) * TILE_SIZE + 28;
+      const xMax = Math.max(macroToTile(gA[0]), macroToTile(gB[0])) * TILE_SIZE - 12;
+      for (let px = xMin; px <= xMax; px += 10) {
+        const tx = Math.floor(px / TILE_SIZE);
+        if (!isTileWalkable(tx, cy - 3) && !isTileWalkable(tx - 1, cy - 3)) {
+          pushCactus(px, (cy - 2) * TILE_SIZE + 10);
+        }
+        if (!isTileWalkable(tx, cy + 3) && !isTileWalkable(tx - 1, cy + 3)) {
+          pushCactus(px, (cy + 2) * TILE_SIZE + 10);
+        }
+      }
+    }
+  }
+
+  // Prune any isolated single-cactus dots so every thorn-wall cactus has >= 1 neighbor within <= 24px
+  let filtered = cacti;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const next = filtered.filter((c) =>
+      filtered.some((other) => other !== c && Math.hypot(c.x - other.x, c.y - other.y) <= 24)
+    );
+    if (next.length !== filtered.length) {
+      filtered = next;
+      changed = true;
+    }
+  }
+  return filtered.map((c, i) => ({ ...c, id: `cactus_belt_${i + 1}` }));
+}
+
+function installNorthSouthGateChoke(layers, gFrom, gTo, gateId, gateType = 'gate_door', openSec = 7.5) {
   if (gFrom[0] !== gTo[0]) {
     throw new Error(`${gateType} ${gateId} must sit on a vertical N-S corridor segment!`);
   }
@@ -846,7 +1079,7 @@ function installNorthSouthGateChoke(layers, gFrom, gTo, gateId, gateType = 'gate
     y: (gateRow + 1) * 16,
     behavior: 'static',
     state: 'closed',
-    ...(gateType === 'timed_gate' ? { openSec: 7.5 } : {}),
+    ...(gateType === 'timed_gate' ? { openSec } : {}),
     chokeTiles: [
       [cx - 1, gateRow],
       [cx, gateRow],
@@ -1174,7 +1407,8 @@ function buildMapFromBlueprint(bp) {
   }
 
   for (const tgSpec of bp.timedGates || []) {
-    const gateEnt = installNorthSouthGateChoke(layers, tgSpec.seg[0], tgSpec.seg[1], tgSpec.gateId, 'timed_gate');
+    const openSec = tgSpec.openSec ?? 7.5;
+    const gateEnt = installNorthSouthGateChoke(layers, tgSpec.seg[0], tgSpec.seg[1], tgSpec.gateId, 'timed_gate', openSec);
     const { chokeTiles, ...cleanGateEnt } = gateEnt;
     timedGateMetaList.push({ ...cleanGateEnt, chokeTiles, switchId: tgSpec.switchId });
 
@@ -1187,7 +1421,7 @@ function buildMapFromBlueprint(bp) {
       y: swY,
       behavior: 'static',
       state: 'unpressed',
-      openSec: 7.5,
+      openSec,
       targetGateId: tgSpec.gateId,
       gateId: tgSpec.gateId,
     });
@@ -1243,7 +1477,15 @@ function buildMapFromBlueprint(bp) {
     }
   }
 
-  for (const p of bp.placements(layers, { spawn, midCheckpoint, midCheckpoint2, goal })) {
+  for (const p of bp.placements(layers, {
+    spawn,
+    midCheckpoint,
+    midCheckpoint2,
+    goal,
+    zones,
+    whirlwindDropZones,
+    currentPlacements: placements,
+  })) {
     placements.push(p);
   }
 
@@ -1252,7 +1494,7 @@ function buildMapFromBlueprint(bp) {
     installNorthSouthGateChoke(layers, gSpec.seg[0], gSpec.seg[1], gSpec.gateId, 'gate_door');
   }
   for (const tgSpec of bp.timedGates || []) {
-    installNorthSouthGateChoke(layers, tgSpec.seg[0], tgSpec.seg[1], tgSpec.gateId, 'timed_gate');
+    installNorthSouthGateChoke(layers, tgSpec.seg[0], tgSpec.seg[1], tgSpec.gateId, 'timed_gate', tgSpec.openSec ?? 7.5);
   }
 
   // 8) Subtle floor accents (12/13) & terrace landmarks (10/11) along solid wall rims
@@ -1315,65 +1557,104 @@ function buildMapFromBlueprint(bp) {
 function buildAll8Blueprints() {
   return [
     // ========================================================================
-    // 1. STAGE_1_1: 1-1장: 먼 나라 연회 골목 (5-tile wide road, switch->gate, zero bloat)
+    // 1. STAGE_1_1: 1-1장: 먼 나라 연회 골목
+    //    Gimmicks: slippery_zone (wine), bouncer_guard + hay_shelter (curtain),
+    //              rolling_barrel (cask + alcoves), crumble_tile, trap_ambush,
+    //              switch_plate->gate_door, timed_switch->timed_gate, golden bait!
     // ========================================================================
     {
       id: 'STAGE_1_1',
       title: '1-1장: 먼 나라 연회 골목',
       architectural: true,
       spine: [
-        [0, 2], [0, 3], [1, 3], [1, 2],
-        [2, 2], [2, 3], [3, 3],
+        [1, 2], [0, 2], [0, 3], [0, 4],
+        [1, 4], [2, 4], [2, 3], [3, 3],
         [3, 2], [3, 1], [2, 1],
       ],
-      spurs: [{ from: [3, 3], to: [4, 3] }],
-      gates: [
-        { switchId: 'switch_1', switchNode: [4, 3], gateId: 'gate_1', seg: [[3, 3], [3, 2]] },
+      spurs: [
+        { from: [2, 3], to: [2, 2] },
+        { from: [3, 2], to: [4, 2] },
       ],
-      cp1Node: [2, 2],
+      gates: [
+        { switchId: 'switch_1', switchNode: [2, 2], gateId: 'gate_1', seg: [[3, 3], [3, 2]] },
+      ],
+      timedGates: [
+        { switchId: 'timed_switch_1', switchNode: [4, 2], gateId: 'timed_gate_1', seg: [[3, 2], [3, 1]] },
+      ],
+      cp1Node: [1, 4],
       cp2Node: [3, 2],
-      zones: () => [],
+      zones: () => [
+        makeZone('slip_wine_1', 'slippery_zone', 'wine', 22, 36, 5, 4),
+        makeZone('slip_wine_2', 'slippery_zone', 'wine', 28, 13, 4, 5),
+      ],
       waypoints: ({ spawn, midCheckpoint, midCheckpoint2, goal }) => [
         { x: spawn.x, y: spawn.y, kind: 'spawn' },
         { x: midCheckpoint.x, y: midCheckpoint.y, kind: 'checkpoint' },
-        { x: macroToPx(4), y: macroToPx(3), kind: 'switch', targetId: 'switch_1' },
+        { x: macroToPx(2), y: macroToPx(2), kind: 'switch', targetId: 'switch_1' },
         { x: midCheckpoint2.x, y: midCheckpoint2.y, kind: 'checkpoint' },
+        { x: macroToPx(4), y: macroToPx(2), kind: 'timed_switch', targetId: 'timed_switch_1' },
         { x: goal.x, y: goal.y, kind: 'goal' },
       ],
       placements: (layers) => {
-        const w1 = carveSideHazardBay(layers, 1, 2, 'V', -1);
+        const w1 = carveSideHazardBay(layers, 0, 3, 'V', 1);
         const c1 = carveSideHazardBay(layers, 3, 1, 'V', 1);
         const c2 = carveSideHazardBay(layers, 2, 3, 'H', 1);
+        const cur1 = carveDeepSafetyAlcove(layers, 0, 3, 'V', -1, 0, 5);
+        const cur2 = carveDeepSafetyAlcove(layers, 2, 1, 'H', -1, 5, 5);
         return [
           { id: 'wine_1', type: 'wine_table', x: w1.x, y: w1.y, behavior: 'static' },
-          { ...nodeStatic('friend_1', 'false_friend', 1, 3, 14, 0), behavior: 'leech_chase', speed: 48 },
-          hPatrol('temptress_1', 'temptress', 2, 3, 3, 40, { minX: 396, maxX: 520 }),
+          { ...nodeStatic('friend_1', 'false_friend', 0, 4, 20, -14), behavior: 'leech_chase', speed: 48 },
+          hPatrol('temptress_1', 'temptress', 2, 3, 3, 42, { minX: 400, maxX: 500 }),
           { ...nodeStatic('friend_2', 'false_friend', 3, 1, -20, 12), behavior: 'leech_chase', speed: 48 },
-          hPatrol('dancer_1', 'party_dancer', 2, 3, 1, 42, { minX: 400, maxX: 520 }),
+          hPatrol('dancer_1', 'party_dancer', 2, 3, 1, 44, { minX: 392, maxX: 480 }),
           { id: 'cart_1', type: 'feast_cart', x: macroToPx(0) + 18, y: macroToPx(3) - 18, behavior: 'static', state: 'idle' },
           { id: 'chest_1', type: 'luxury_chest', x: c1.x, y: c1.y, behavior: 'static', state: 'closed' },
           { id: 'chest_2', type: 'luxury_chest', x: c2.x, y: c2.y, behavior: 'static', state: 'closed' },
+
+          vPatrol('guard_1', 'bouncer_guard', 0, 2, 3, 42, {
+            minY: 420, maxY: 556, hasVisionCone: true, visionRange: 92, visionHalfAngleDeg: 28,
+          }),
+          { id: 'shelter_curtain_1', type: 'hay_shelter', variant: 'curtain', state: 'curtain_idle', x: cur1.x, y: cur1.y, behavior: 'static' },
+          hPatrol('guard_2', 'bouncer_guard', 2, 3, 1, 42, {
+            minX: 400, maxX: 504, hasVisionCone: true, visionRange: 92, visionHalfAngleDeg: 28,
+          }),
+          { id: 'shelter_curtain_2', type: 'hay_shelter', variant: 'curtain', state: 'curtain_idle', x: cur2.x, y: cur2.y, behavior: 'static' },
+
+          createBarrelRun(layers, {
+            id: 'barrel_cask_1', variant: 'cask', orient: 'V', gx: 0, gy: 3,
+            minG: 2, maxG: 4, alcoveSide: -1, alcoveFloorId: 5, padStartPx: 68, padEndPx: 32,
+          }),
+          ...crumbleSpanAcrossHorizontalCorridor(layers, 'crumble_a', 28, 3),
+          ambushTrap('ambush_1', 2, 3, -8, 12, 'feast_cart', 135, 0),
         ];
       },
     },
 
     // ========================================================================
-    // 2. STAGE_1_2: 1-2장: 황금 왕좌의 전당 (5-tile wide road + Golden Throne Climax)
+    // 2. STAGE_1_2: 1-2장: 황금 왕좌의 전당
+    //    R2: >= 6 unavoidable banquet funnel arches (`funnel: true`, >= 96px apart)
+    //    before Golden Throne `throne_1` guaranteeing `wealth < 0`!
     // ========================================================================
     {
       id: 'STAGE_1_2',
       title: '1-2장: 황금 왕좌의 전당',
       architectural: true,
       spine: [
-        [0, 2], [0, 3], [0, 4], [1, 4],
-        [2, 4], [2, 3], [3, 3], [3, 2],
-        [3, 1], [2, 1], [2, 0],
+        [1, 2], [0, 2], [0, 3], [0, 4],
+        [1, 4], [2, 4], [3, 4], [3, 3],
+        [3, 2], [3, 1], [2, 1], [2, 0],
       ],
-      spurs: [{ from: [3, 2], to: [4, 2] }],
+      spurs: [
+        { from: [2, 4], to: [2, 3] },
+        { from: [3, 2], to: [4, 2] },
+      ],
       gates: [
-        { switchId: 'switch_1', switchNode: [4, 2], gateId: 'gate_1', seg: [[3, 2], [3, 1]] },
+        { switchId: 'switch_1', switchNode: [2, 3], gateId: 'gate_1', seg: [[3, 4], [3, 3]] },
       ],
-      cp1Node: [2, 4],
+      timedGates: [
+        { switchId: 'timed_switch_1', switchNode: [4, 2], gateId: 'timed_gate_1', seg: [[3, 2], [3, 1]] },
+      ],
+      cp1Node: [1, 4],
       cp2Node: [3, 1],
       skipDefaultGoalPad: true,
       goalOverride: { x: 384, y: 120, radius: 36 },
@@ -1388,122 +1669,171 @@ function buildAll8Blueprints() {
           setTile(layers, lx, ly, { ground: 7, prop: 12, solid: false });
         }
       },
-      zones: () => [],
+      zones: () => [
+        makeZone('slip_wine_1', 'slippery_zone', 'wine', 4, 26, 5, 4),
+        makeZone('slip_wine_2', 'slippery_zone', 'wine', 31, 25, 5, 4),
+      ],
       waypoints: ({ spawn, midCheckpoint, midCheckpoint2, goal }) => [
         { x: spawn.x, y: spawn.y, kind: 'spawn' },
         { x: midCheckpoint.x, y: midCheckpoint.y, kind: 'checkpoint' },
-        { x: macroToPx(4), y: macroToPx(2), kind: 'switch', targetId: 'switch_1' },
+        { x: macroToPx(2), y: macroToPx(3), kind: 'switch', targetId: 'switch_1' },
+        { x: macroToPx(4), y: macroToPx(2), kind: 'timed_switch', targetId: 'timed_switch_1' },
         { x: midCheckpoint2.x, y: midCheckpoint2.y, kind: 'checkpoint' },
         { x: goal.x, y: goal.y, kind: 'goal' },
       ],
       placements: (layers) => {
-        const w1 = carveSideHazardBay(layers, 1, 4, 'H', 1);
-        const c1 = carveSideHazardBay(layers, 3, 3, 'V', 1);
+        const st1 = carveBanquetFunnelArch(layers, 0, 3, 'V', -2, 2);
+        const st2 = carveBanquetFunnelArch(layers, 0, 4, 'H', 5, 2);
+        const st3 = carveBanquetFunnelArch(layers, 2, 4, 'H', 4, 2);
+        const st4 = carveBanquetFunnelArch(layers, 3, 3, 'V', -2, 2);
+        const st5 = carveBanquetFunnelArch(layers, 3, 1, 'H', -5, 2);
+        const st6 = carveBanquetFunnelArch(layers, 2, 0, 'V', 4, 2);
+        const cur1 = carveDeepSafetyAlcove(layers, 3, 2, 'V', -1, 0, 5);
+        const cOpen = carveSideHazardBay(layers, 1, 2, 'V', 1, -2);
         return [
           { id: 'throne_1', type: 'throne', x: 384, y: 76, behavior: 'static', state: 'idle' },
-          vPatrol('dancer_1', 'party_dancer', 0, 3, 4, 42, { minY: 452, maxY: 630 }),
-          { id: 'wine_1', type: 'wine_table', x: w1.x, y: w1.y, behavior: 'static' },
-          hPatrol('cart_1', 'feast_cart', 1, 2, 4, 44, { minX: 200, maxX: 310, state: 'roll' }),
-          vPatrol('temptress_1', 'temptress', 3, 2, 3, 42, { minY: 416, maxY: 512 }),
-          { id: 'chest_1', type: 'luxury_chest', x: c1.x, y: c1.y, behavior: 'static', state: 'closed' },
-          { ...nodeStatic('friend_1', 'false_friend', 2, 1, -20, 0), behavior: 'leech_chase', speed: 48 },
+
+          // 6 unavoidable golden-bait banquet funnel stations (>= 96px apart) before throne_1
+          { id: 'funnel_wine_1', type: 'wine_table', x: st1.x, y: st1.y, behavior: 'static', funnel: true, funnelStation: 'st_1' },
+          { id: 'funnel_cart_2', type: 'feast_cart', x: st2.x, y: st2.y, behavior: 'static', state: 'idle', funnel: true, funnelStation: 'st_2' },
+          { id: 'funnel_wine_3', type: 'wine_table', x: st3.x, y: st3.y, behavior: 'static', funnel: true, funnelStation: 'st_3' },
+          { id: 'funnel_cart_4', type: 'feast_cart', x: st4.x, y: st4.y, behavior: 'static', state: 'idle', funnel: true, funnelStation: 'st_4' },
+          { id: 'funnel_wine_5', type: 'wine_table', x: st5.x, y: st5.y, behavior: 'static', funnel: true, funnelStation: 'st_5' },
+          { id: 'funnel_cart_6', type: 'feast_cart', x: st6.x, y: st6.y, behavior: 'static', state: 'roll', funnel: true, funnelStation: 'st_6' },
+
+          { id: 'chest_bait_1', type: 'luxury_chest', x: cOpen.x, y: cOpen.y, behavior: 'static', state: 'closed' },
+          vPatrol('dancer_1', 'party_dancer', 0, 3, 4, 42, { minY: 540, maxY: 636 }),
+          vPatrol('temptress_1', 'temptress', 3, 2, 3, 42, { minY: 400, maxY: 472 }),
+          { ...nodeStatic('friend_1', 'false_friend', 2, 1, 0, 12), behavior: 'leech_chase', speed: 48 },
+          { ...nodeStatic('friend_2', 'false_friend', 0, 2, 14, 14), behavior: 'leech_chase', speed: 48 },
+
+          hPatrol('guard_1', 'bouncer_guard', 2, 3, 1, 44, {
+            minX: 400, maxX: 464, hasVisionCone: true, visionRange: 92, visionHalfAngleDeg: 28,
+          }),
+          { id: 'shelter_curtain_1', type: 'hay_shelter', variant: 'curtain', state: 'curtain_idle', x: cur1.x, y: cur1.y, behavior: 'static' },
+
+          createBarrelRun(layers, {
+            id: 'barrel_cask_1', variant: 'cask', orient: 'V', gx: 0, gy: 3,
+            minG: 3, maxG: 4, alcoveSide: -1, alcoveFloorId: 5, padStartPx: 24, padEndPx: 24,
+          }),
+          ...crumbleSpanAcrossVerticalCorridor(layers, 'crumble_a', 2, 12),
+          ambushTrap('ambush_1', 3, 4, -20, -8, 'feast_cart', -135, 0),
         ];
       },
     },
 
     // ========================================================================
     // 3. STAGE_2_1: 2-1장: 진흙탕 돼지우리
-    //    5-tile wide double-ladder loops + 11 carob_pods (8 on main road!) + Mercy Pursuer
+    //    R3: 0 main-road carobs; 11 carobs ONLY inside 4 U-shaped 2-entrance loop pigpen pockets
+    //        guarded by pigs; pursuer_creditor inherits STAGE_CONFIG.STAGE_2 (74 px/s, 1.7s)!
     // ========================================================================
     {
       id: 'STAGE_2_1',
       title: '2-1장: 진흙탕 돼지우리',
       spine: [
-        [1, 3], [0, 3], [0, 4], [1, 4], [2, 4],
-        [2, 3], [2, 2], [3, 2], [4, 2],
-        [4, 1], [4, 0], [3, 0], [3, 1],
+        [3, 3], [2, 3], [1, 3], [0, 3], [0, 4],
+        [1, 4], [2, 4], [3, 4], [4, 4], [4, 3],
+        [4, 2], [3, 2], [2, 2], [2, 1], [2, 0],
+        [3, 0], [4, 0], [4, 1], [4, 2],
       ],
-      // Full 2-way loop grid in BOTH Sector 1 ([0..2]x[3..4]) & Sector 2 ([2..4]x[0..2]) -> ZERO dead-ends!
       loopEdges: [
-        [[1, 3], [2, 3]],
         [[1, 3], [1, 4]],
-        [[1, 2], [2, 2]],
-        [[1, 2], [1, 1]],
+        [[3, 3], [3, 4]],
+        [[3, 3], [4, 3]],
+        [[2, 0], [1, 0]],
+        [[1, 0], [1, 1]],
         [[1, 1], [2, 1]],
-        [[2, 1], [2, 2]],
-        [[2, 1], [2, 0]],
-        [[2, 0], [3, 0]],
-        [[3, 1], [3, 2]],
-        [[3, 1], [4, 1]],
+        [[1, 0], [0, 0]],
+        [[0, 0], [0, 1]],
       ],
       gates: [
-        { switchId: 'switch_1', switchNode: [0, 4], gateId: 'gate_1', seg: [[2, 3], [2, 2]] },
+        { switchId: 'switch_1', switchNode: [0, 3], gateId: 'gate_1', seg: [[4, 3], [4, 2]] },
       ],
-      cp1Node: [2, 4],
+      timedGates: [
+        { switchId: 'timed_switch_1', switchNode: [1, 1], gateId: 'timed_gate_1', seg: [[0, 0], [0, 1]] },
+      ],
+      cp1Node: [1, 4],
+      cp1OffsetTiles: [0, 2],
       cp2Node: [4, 0],
-      zones: () => [],
+      goalOverride: { x: macroToPx(0), y: macroToPx(1), radius: 32 },
+      zones: () => [
+        makeZone('slip_mud_1', 'slippery_zone', 'mud', 20, 40, 5, 4),
+        makeZone('stream_water_1', 'current_stream', 'water', 22, 13, 5, 4, { dirX: 0, dirY: -1, speed: 44 }),
+      ],
       waypoints: ({ spawn, midCheckpoint, midCheckpoint2, goal }) => [
         { x: spawn.x, y: spawn.y, kind: 'spawn' },
-        { x: macroToPx(0), y: macroToPx(4), kind: 'switch', targetId: 'switch_1' },
+        { x: macroToPx(0), y: macroToPx(3), kind: 'switch', targetId: 'switch_1' },
         { x: midCheckpoint.x, y: midCheckpoint.y, kind: 'checkpoint' },
         { x: midCheckpoint2.x, y: midCheckpoint2.y, kind: 'checkpoint' },
+        { x: macroToPx(1), y: macroToPx(1), kind: 'timed_switch', targetId: 'timed_switch_1' },
         { x: goal.x, y: goal.y, kind: 'goal' },
       ],
-      placements: (_layers, { spawn }) => [
-        { id: 'pursuer_1', type: 'pursuer_creditor', x: spawn.x, y: spawn.y, behavior: 'pursuer_chase', speed: 40, spawnDelaySec: 4.0 },
+      placements: (layers, { spawn }) => {
+        const pocket1 = carvePigpenLoopPocket(layers, { gx: 1, gy: 3, orient: 'H', side: -1, idPrefix: 'pen1', carobCount: 3, pigSpeed: 50 });
+        const pocket2 = carvePigpenLoopPocket(layers, { gx: 2, gy: 4, orient: 'H', side: -1, idPrefix: 'pen2', carobCount: 3, pigSpeed: 50 });
+        const pocket3 = carvePigpenLoopPocket(layers, { gx: 3, gy: 0, orient: 'H', side: 1, idPrefix: 'pen3', carobCount: 3, pigSpeed: 50 });
+        const pocket4 = carvePigpenLoopPocket(layers, { gx: 1, gy: 1, orient: 'H', side: 1, idPrefix: 'pen4', carobCount: 2, pigSpeed: 52 });
+        const hay1 = carveDeepSafetyAlcove(layers, 0, 4, 'V', -1, 0, 5);
+        const hay2 = carveDeepSafetyAlcove(layers, 4, 1, 'V', 1, 0, 5);
+        return [
+          { id: 'pursuer_1', type: 'pursuer_creditor', x: spawn.x, y: spawn.y, behavior: 'pursuer_chase' },
+          ...pocket1,
+          ...pocket2,
+          ...pocket3,
+          ...pocket4,
 
-        // 12 Carob Pods: 8+ directly along TRUE shortest path (spawn [1,3]->[0,3]->switch[0,4]->[0,3]->[1,3]->gate->[2,2]->[3,2]->goal[3,1]) + loop carobs!
-        nodeStatic('carob_1',  'carob_pod', 0, 3, -8, -8),
-        nodeStatic('carob_2',  'carob_pod', 0, 3, -8, 44),
-        nodeStatic('carob_3',  'carob_pod', 0, 3, 28, -8),
-        nodeStatic('carob_4',  'carob_pod', 0, 4, -8, -36),
-        nodeStatic('carob_5',  'carob_pod', 2, 2, -8, -8),
-        nodeStatic('carob_6',  'carob_pod', 2, 2, 48, -8),
-        nodeStatic('carob_7',  'carob_pod', 3, 2, -32, -8),
-        nodeStatic('carob_8',  'carob_pod', 3, 2, -8, -8),
-        nodeStatic('carob_9',  'carob_pod', 3, 2, -8, -52),
-        // Parallel loop carobs (northern [2,0]->[3,0]->[4,0] route)
-        nodeStatic('carob_10', 'carob_pod', 4, 0, -40, -8),
-        nodeStatic('carob_11', 'carob_pod', 2, 1, -8, -48),
-        nodeStatic('carob_12', 'carob_pod', 2, 0, 48, -8),
+          vPatrol('creditor_1', 'creditor', 0, 3, 4, 46, {
+            minY: 584, maxY: 660, hasVisionCone: true, visionRange: 92, visionHalfAngleDeg: 28,
+          }),
+          { id: 'shelter_hay_1', type: 'hay_shelter', variant: 'hay', state: 'hay_idle', x: hay1.x, y: hay1.y, behavior: 'static' },
+          vPatrol('creditor_2', 'creditor', 4, 0, 1, 46, {
+            minY: 160, maxY: 280, hasVisionCone: true, visionRange: 92, visionHalfAngleDeg: 28,
+          }),
+          { id: 'shelter_hay_2', type: 'hay_shelter', variant: 'hay', state: 'hay_idle', x: hay2.x, y: hay2.y, behavior: 'static' },
 
-        // 4 Gentle Pig Patrols (>=56px clear of spawn/cp1/cp2/gate_1)
-        hPatrol('pig_1', 'pig', 0, 1, 4, 42, { minX: 160, maxX: 300 }),
-        hPatrol('pig_2', 'pig', 3, 2, 2, 40, { minX: 540, maxX: 650 }),
-        vPatrol('pig_3', 'pig', 2, 0, 1, 42, { minY: 112, maxY: 228 }),
-        hPatrol('pig_4', 'pig', 3, 4, 2, 42, { minX: 548, maxX: 664 }),
-      ],
+          ...crumbleSpanAcrossVerticalCorridor(layers, 'crumble_a', 2, 19),
+          ambushTrap('ambush_1', 3, 2, -16, 0, 'pig', -135, 0),
+        ];
+      },
     },
 
     // ========================================================================
     // 4. STAGE_2_2: 2-2장: 배고픈 메마른 언덕
-    //    Uninterrupted open double-ladder hill + 11 carobs (8 on main spine!) + Waving Father Mirage
+    //    R3: 0 main-road carobs; 11 carobs ONLY inside 4 loop pigpen pockets;
+    //        cp1 [0.24, 0.42], cp2 [0.50, 0.68], cp2ToGoal >= 240px, Waving Father Mirage
     // ========================================================================
     {
       id: 'STAGE_2_2',
       title: '2-2장: 배고픈 메마른 언덕',
       spine: [
-        [1, 2], [0, 2], [0, 3], [0, 4],
-        [1, 4], [2, 4], [3, 4],
-        [3, 3], [3, 2], [3, 1], [2, 1], [2, 0],
+        [0, 3], [0, 4], [1, 4], [2, 4], [3, 4],
+        [4, 4], [4, 3], [4, 2], [4, 1], [4, 0],
+        [3, 0], [3, 1], [2, 1], [2, 0],
       ],
-      // Full interconnected double-ladder without [1,2]->[1,1] or [1,2]->[1,3] spawn shortcuts; switch_1 at [3,3] gates [2,1]->[2,0]!
       loopEdges: [
-        [[1, 3], [1, 4]],
         [[0, 3], [1, 3]],
         [[1, 3], [2, 3]],
-        [[2, 3], [2, 4]],
         [[2, 3], [3, 3]],
-        [[2, 2], [3, 2]],
-        [[2, 2], [2, 3]],
-        [[2, 1], [2, 2]],
-        [[1, 1], [2, 1]],
+        [[3, 3], [4, 3]],
+        [[1, 3], [1, 4]],
+        [[2, 3], [2, 4]],
+        [[3, 3], [3, 4]],
+        [[2, 1], [1, 1]],
+        [[1, 1], [0, 1]],
+        [[0, 1], [0, 0]],
+        [[0, 0], [1, 0]],
+        [[1, 0], [1, 1]],
       ],
       gates: [
-        { switchId: 'switch_1', switchNode: [3, 3], gateId: 'gate_1', seg: [[2, 1], [2, 0]] },
+        { switchId: 'switch_1', switchNode: [4, 4], gateId: 'gate_1', seg: [[4, 3], [4, 2]] },
       ],
-      cp1Node: [0, 4],
-      cp2Node: [3, 4],
+      timedGates: [
+        { switchId: 'timed_switch_1', switchNode: [0, 0], switchPx: { x: 88, y: 72 }, gateId: 'timed_gate_1', seg: [[2, 1], [2, 0]], openSec: 9.0 },
+      ],
+      cp1Node: [4, 4],
+      cp1OffsetTiles: [-1, 0],
+      cp2Node: [3, 1],
+      spawnOverride: { x: macroToPx(0), y: macroToPx(3) - 16 },
       skipDefaultGoalPad: true,
       goalOverride: { x: 384, y: 120, radius: 36 },
       customCarve: (layers) => {
@@ -1516,108 +1846,179 @@ function buildAll8Blueprints() {
           }
         }
       },
-      zones: () => [],
+      zones: () => [
+        makeZone('slip_mud_1', 'slippery_zone', 'mud', 20, 31, 5, 4),
+        makeZone('stream_water_1', 'current_stream', 'water', 40, 18, 4, 4, { dirX: 0, dirY: -1, speed: 44 }),
+      ],
       waypoints: ({ spawn, midCheckpoint, midCheckpoint2, goal }) => [
         { x: spawn.x, y: spawn.y, kind: 'spawn' },
         { x: midCheckpoint.x, y: midCheckpoint.y, kind: 'checkpoint' },
+        { x: macroToPx(4), y: macroToPx(4), kind: 'switch', targetId: 'switch_1' },
         { x: midCheckpoint2.x, y: midCheckpoint2.y, kind: 'checkpoint' },
-        { x: macroToPx(3), y: macroToPx(3), kind: 'switch', targetId: 'switch_1' },
+        { x: macroToPx(0), y: macroToPx(0), kind: 'timed_switch', targetId: 'timed_switch_1' },
         { x: goal.x, y: goal.y, kind: 'goal' },
       ],
-      placements: (_layers, { spawn }) => [
-        { id: 'mirage_home_climax', type: 'mirage_house', x: 384, y: 74, behavior: 'static', state: 'intact' },
-        { id: 'mirage_father_wave', type: 'father', x: 384, y: 98, behavior: 'static', state: 'wave', anim: 'wave' },
-        { id: 'pursuer_1', type: 'pursuer_creditor', x: spawn.x, y: spawn.y, behavior: 'pursuer_chase', speed: 40, spawnDelaySec: 4.0 },
+      placements: (layers, { spawn }) => {
+        const pocket1 = carvePigpenLoopPocket(layers, { gx: 1, gy: 3, orient: 'H', side: -1, idPrefix: 'pen1', carobCount: 3, pigSpeed: 50 });
+        const pocket2 = carvePigpenLoopPocket(layers, { gx: 2, gy: 3, orient: 'H', side: -1, idPrefix: 'pen2', carobCount: 3, pigSpeed: 50 });
+        const pocket3 = carvePigpenLoopPocket(layers, { gx: 2, gy: 4, orient: 'H', side: -1, idPrefix: 'pen3', carobCount: 3, pigSpeed: 50 });
+        const pocket4 = carvePigpenLoopPocket(layers, { gx: 0, gy: 1, orient: 'H', side: 1, idPrefix: 'pen4', carobCount: 2, pigSpeed: 52 });
+        for (const p of pocket4) {
+          if (p.id === 'pen4_carob_2') p.x = 108;
+        }
+        const hay1 = carveDeepSafetyAlcove(layers, 0, 1, 'V', -1, 0, 5);
+        const hay2 = carveDeepSafetyAlcove(layers, 4, 1, 'V', 1, 0, 5);
+        return [
+          { id: 'mirage_home_climax', type: 'mirage_house', x: 384, y: 74, behavior: 'static', state: 'intact' },
+          { id: 'mirage_father_wave', type: 'father', x: 384, y: 98, behavior: 'static', state: 'wave', anim: 'wave' },
+          { id: 'pursuer_1', type: 'pursuer_creditor', x: spawn.x, y: spawn.y, behavior: 'pursuer_chase' },
 
-        // 12 Carob Pods: 8 directly along TRUE shortest path ([0,3]->[1,3]->[2,3]->switch[3,3]->[2,3]->[2,2]->[2,1]->gate->goal) + 4 loop carobs!
-        nodeStatic('carob_1',  'carob_pod', 0, 3, -8, -8),
-        nodeStatic('carob_2',  'carob_pod', 0, 3, 40, -8),
-        nodeStatic('carob_3',  'carob_pod', 1, 3, -24, -8),
-        nodeStatic('carob_4',  'carob_pod', 1, 3, 40, -8),
-        nodeStatic('carob_5',  'carob_pod', 2, 3, -8, -8),
-        nodeStatic('carob_6',  'carob_pod', 2, 3, 56, -8),
-        nodeStatic('carob_7',  'carob_pod', 2, 2, -8, 44),
-        nodeStatic('carob_8',  'carob_pod', 2, 3, -8, 40),
-        // Outer spine / southern hill carobs
-        nodeStatic('carob_9',  'carob_pod', 0, 4, 40, -8),
-        nodeStatic('carob_10', 'carob_pod', 1, 4, -8, -8),
-        nodeStatic('carob_11', 'carob_pod', 2, 4, -8, -8),
-        nodeStatic('carob_12', 'carob_pod', 3, 2, -8, -8),
+          ...pocket1,
+          ...pocket2,
+          ...pocket3,
+          ...pocket4,
 
-        // 3 Gentle Pig Patrols (>=56px clear of spawn/cp1/cp2/switch/gate)
-        hPatrol('pig_1', 'pig', 1, 2, 4, 42, { minX: 200, maxX: 400 }),
-        vPatrol('pig_2', 'pig', 3, 2, 3, 42, { minY: 396, maxY: 500 }),
-        hPatrol('pig_3', 'pig', 1, 2, 1, 42, { minX: 256, maxX: 384 }),
-      ],
+          hPatrol('creditor_1', 'creditor', 0, 1, 0, 46, {
+            minX: 148, maxX: 232, hasVisionCone: true, visionRange: 92, visionHalfAngleDeg: 28,
+          }),
+          { id: 'shelter_hay_1', type: 'hay_shelter', variant: 'hay', state: 'hay_idle', x: hay1.x, y: hay1.y, behavior: 'static' },
+          vPatrol('creditor_2', 'creditor', 4, 0, 1, 46, {
+            minY: 128, maxY: 236, hasVisionCone: true, visionRange: 92, visionHalfAngleDeg: 28,
+          }),
+          { id: 'shelter_hay_2', type: 'hay_shelter', variant: 'hay', state: 'hay_idle', x: hay2.x, y: hay2.y, behavior: 'static' },
+
+          ...crumbleSpanAcrossHorizontalCorridor(layers, 'crumble_a', 29, 1),
+          ambushTrap('ambush_1', 3, 4, 16, 0, 'pig', -135, 0),
+        ];
+      },
     },
 
     // ========================================================================
     // 5. STAGE_3_1: 3-1장: 모래바람 협곡
-    //    5-tile wide canyon, gentle 24 px/s wind, windbreak rocks, perimeter wall-cacti
+    //    R3: Dense dual-wall cactus thorn-wall belts (>= 40 cacti), 4 rock windbreak
+    //        pockets, 3 sand_whirlwinds + 3 drop zones, boulder chute, sand currents,
+    //        crumble_tile, timed_switch -> timed_gate, ZERO trap_ambush!
     // ========================================================================
     {
       id: 'STAGE_3_1',
       title: '3-1장: 모래바람 협곡',
+      architectural: true,
       spine: [
-        [1, 4], [0, 4], [0, 3], [0, 2],
-        [1, 2], [2, 2], [2, 3], [3, 3],
-        [3, 2], [3, 1], [2, 1],
+        [1, 0], [0, 0], [0, 1], [0, 2], [0, 3], [0, 4],
+        [1, 4], [1, 3], [1, 2], [2, 2], [2, 3], [3, 3],
+        [3, 2], [3, 1], [2, 1], [2, 0],
       ],
-      spurs: [{ from: [3, 3], to: [3, 4] }],
+      spurs: [
+        { from: [3, 3], to: [4, 3] },
+        { from: [3, 1], to: [4, 1] },
+      ],
       gates: [
-        { switchId: 'switch_1', switchNode: [3, 4], gateId: 'gate_1', seg: [[3, 3], [3, 2]] },
+        { switchId: 'switch_1', switchNode: [4, 3], gateId: 'gate_1', seg: [[3, 3], [3, 2]] },
+      ],
+      timedGates: [
+        { switchId: 'timed_switch_1', switchNode: [4, 1], gateId: 'timed_gate_1', seg: [[2, 1], [2, 0]] },
       ],
       cp1Node: [2, 2],
       cp2Node: [3, 2],
       customCarve: (layers) => {
         carveWindbreakPocket(layers, { orient: 'V', gx: 0, gy: 3, offsetTiles: 0, side: -1 });
-        carveWindbreakPocket(layers, { orient: 'H', gx: 1, gy: 2, offsetTiles: 2, side: -1 });
-        carveWindbreakPocket(layers, { orient: 'V', gx: 3, gy: 1, offsetTiles: 3, side: 1 });
+        carveWindbreakPocket(layers, { orient: 'H', gx: 1, gy: 2, offsetTiles: 4, side: -1 });
+        carveWindbreakPocket(layers, { orient: 'H', gx: 2, gy: 3, offsetTiles: 4, side: 1 });
+        carveWindbreakPocket(layers, { orient: 'V', gx: 3, gy: 1, offsetTiles: 4, side: 1 });
       },
-      zones: () => [],
+      zones: () => [
+        makeZone('stream_sand_1', 'current_stream', 'sand', 14, 22, 6, 4, { dirX: -1, dirY: 0, speed: 44 }),
+        makeZone('stream_sand_2', 'current_stream', 'sand', 25, 31, 5, 4, { dirX: 1, dirY: 0, speed: 44 }),
+      ],
+      whirlwindDropZones: () => [
+        { id: 'drop_3_1_a', x: macroToPx(0), y: macroToPx(3), sectorGateId: null },
+        { id: 'drop_3_1_b', x: macroToPx(2), y: macroToPx(3), sectorGateId: null },
+        { id: 'drop_3_1_c', x: macroToPx(3), y: macroToPx(1), sectorGateId: 'gate_1' },
+      ],
       waypoints: ({ spawn, midCheckpoint, midCheckpoint2, goal }) => [
         { x: spawn.x, y: spawn.y, kind: 'spawn' },
         { x: midCheckpoint.x, y: midCheckpoint.y, kind: 'checkpoint' },
-        { x: macroToPx(3), y: macroToPx(4), kind: 'switch', targetId: 'switch_1' },
+        { x: macroToPx(4), y: macroToPx(3), kind: 'switch', targetId: 'switch_1' },
         { x: midCheckpoint2.x, y: midCheckpoint2.y, kind: 'checkpoint' },
+        { x: macroToPx(4), y: macroToPx(1), kind: 'timed_switch', targetId: 'timed_switch_1' },
         { x: goal.x, y: goal.y, kind: 'goal' },
       ],
-      placements: (layers) => [
-        // 15 Perimeter Wall-Cactus Bumpers hugging walls (>= 64px wide center canyon road open!)
-        ...placeWallCactusStrip(layers, 'cactus_w1', 0, 3, 'V', 1, 0, 3),
-        ...placeWallCactusStrip(layers, 'cactus_w2', 1, 2, 'H', 1, 2, 3),
-        ...placeWallCactusStrip(layers, 'cactus_w3', 2, 3, 'H', 1, 2, 3),
-        ...placeWallCactusStrip(layers, 'cactus_w4', 3, 4, 'H', 1, -2, 3),
-        ...placeWallCactusStrip(layers, 'cactus_w5', 3, 1, 'V', -1, 4, 3),
-      ],
+      placements: (layers, { spawn, midCheckpoint, midCheckpoint2, goal, zones, whirlwindDropZones, currentPlacements }) => {
+        const base = [
+          createBarrelRun(layers, {
+            id: 'barrel_boulder_1', variant: 'boulder', orient: 'V', gx: 3, gy: 2,
+            minG: 1, maxG: 2, alcoveSide: -1, alcoveFloorId: 7, dryPebble: true, padStartPx: 24, padEndPx: 64,
+          }),
+          vPatrol('whirl_1', 'sand_whirlwind', 0, 2, 4, 38, { minY: 480, maxY: 568 }),
+          vPatrol('whirl_2', 'sand_whirlwind', 2, 2, 3, 38, { minY: 456, maxY: 496 }),
+          hPatrol('whirl_3', 'sand_whirlwind', 2, 3, 1, 38, { minX: 432, maxX: 500 }),
+          ...crumbleSpanAcrossVerticalCorridor(layers, 'crumble_a', 0, 27),
+        ];
+        const segments = [
+          [[1, 0], [0, 0]],
+          [[0, 0], [0, 4]],
+          [[0, 4], [1, 4]],
+          [[1, 4], [1, 2]],
+          [[1, 2], [2, 2]],
+          [[2, 2], [2, 3]],
+          [[2, 3], [3, 3]],
+          [[3, 3], [3, 1]],
+          [[3, 1], [2, 1]],
+          [[2, 1], [2, 0]],
+          [[3, 3], [4, 3]],
+          [[3, 1], [4, 1]],
+        ];
+        const cactusBelts = lineStage3CanyonCactusBelts(
+          layers,
+          segments,
+          [...currentPlacements, ...base],
+          { spawn, midCheckpoint, midCheckpoint2, goal, zones, whirlwindDropZones }
+        );
+        return [...base, ...cactusBelts];
+      },
     },
 
     // ========================================================================
     // 6. STAGE_3_2: 3-2장: 신기루 사막 언덕
-    //    5-tile wide sandstone canyon + 4 off-axis Oasis Mirages + Repentance Ridge
+    //    R3: Dense dual-wall cactus thorn-wall belts (>= 40 cacti), 4 rock windbreak
+    //        pockets, 3 sand_whirlwinds + 4 drop zones, 4 off-axis Oasis Mirages,
+    //        Repentance Ridge, boulder chute, sand currents, crumble_tile, timed_gate,
+    //        ZERO trap_ambush!
     // ========================================================================
     {
       id: 'STAGE_3_2',
       title: '3-2장: 신기루 사막 언덕',
+      architectural: true,
       spine: [
         [1, 2], [0, 2], [0, 3], [0, 4],
         [1, 4], [2, 4], [3, 4],
         [3, 3], [3, 2], [3, 1], [2, 1], [2, 0],
       ],
-      gates: [],
+      spurs: [
+        { from: [2, 4], to: [2, 3] },
+        { from: [3, 1], to: [4, 1] },
+      ],
+      gates: [
+        { switchId: 'switch_1', switchNode: [2, 3], gateId: 'gate_1', seg: [[3, 4], [3, 3]] },
+      ],
+      timedGates: [
+        { switchId: 'timed_switch_1', switchNode: [4, 1], gateId: 'timed_gate_1', seg: [[2, 1], [2, 0]] },
+      ],
       cp1Node: [1, 4],
       cp2Node: [3, 2],
       skipDefaultGoalPad: true,
       goalOverride: { x: 384, y: 96, radius: 36 },
       customCarve: (layers) => {
         // 4 Off-Axis Oasis Mirage Alcoves (> 80px clearance so all 4 are effortlessly dodgeable)
-        carveRect(layers, 1, 26, 9, 31, (tx) => (tx <= 4 ? 5 : (tx === 6 || tx === 7 ? 3 : 1)), true);
-        carveRect(layers, 27, 38, 32, 46, (_tx, ty) => (ty >= 43 ? 5 : (ty === 40 || ty === 41 ? 3 : 1)), true);
-        carveRect(layers, 35, 11, 43, 16, (tx) => (tx >= 40 ? 5 : (tx === 37 || tx === 38 ? 3 : 1)), true);
-        carveRect(layers, 29, 17, 37, 22, (tx) => (tx >= 34 ? 5 : (tx === 31 || tx === 32 ? 3 : 1)), true);
+        carveRect(layers, 1, 26, 6, 31, (tx) => (tx <= 4 ? 5 : (tx === 6 ? 3 : 1)), true);
+        carveRect(layers, 27, 41, 32, 46, (_tx, ty) => (ty >= 43 ? 5 : (ty === 41 ? 3 : 1)), true);
+        carveRect(layers, 35, 8, 43, 16, (tx) => (tx >= 40 ? 5 : (tx === 37 || tx === 38 ? 3 : 1)), true);
+        carveRect(layers, 34, 17, 38, 22, (tx) => (tx >= 35 ? 5 : 1), true);
 
-        carveWindbreakPocket(layers, { orient: 'H', gx: 2, gy: 4, offsetTiles: -2, side: -1 });
-        carveWindbreakPocket(layers, { orient: 'V', gx: 3, gy: 1, offsetTiles: 2, side: -1 });
+        carveWindbreakPocket(layers, { orient: 'V', gx: 0, gy: 3, offsetTiles: 4, side: -1 });
+        carveWindbreakPocket(layers, { orient: 'H', gx: 2, gy: 4, offsetTiles: -4, side: -1 });
+        carveWindbreakPocket(layers, { orient: 'V', gx: 3, gy: 3, offsetTiles: -2, side: 1 });
+        carveWindbreakPocket(layers, { orient: 'V', gx: 3, gy: 1, offsetTiles: 3, side: -1 });
 
         // Warm Sunlit Repentance Ridge at [2,0]
         carveRect(layers, 20, 3, 27, 9, () => 7);
@@ -1627,41 +2028,82 @@ function buildAll8Blueprints() {
           setTile(layers, lx, ly, { ground: 7, prop: 12, solid: false });
         }
       },
-      zones: () => [],
+      zones: () => [
+        makeZone('stream_sand_1', 'current_stream', 'sand', 7, 41, 4, 2, { dirX: 1, dirY: 0, speed: 44 }),
+        makeZone('stream_sand_2', 'current_stream', 'sand', 32, 28, 2, 4, { dirX: 0, dirY: -1, speed: 44 }),
+      ],
+      whirlwindDropZones: () => [
+        { id: 'drop_3_2_a', x: macroToPx(0), y: macroToPx(2), sectorGateId: null },
+        { id: 'drop_3_2_b', x: macroToPx(0), y: macroToPx(4), sectorGateId: null },
+        { id: 'drop_3_2_c', x: macroToPx(3), y: macroToPx(4), sectorGateId: null },
+        { id: 'drop_3_2_d', x: macroToPx(3), y: macroToPx(1), sectorGateId: 'gate_1' },
+      ],
       waypoints: ({ spawn, midCheckpoint, midCheckpoint2, goal }) => [
         { x: spawn.x, y: spawn.y, kind: 'spawn' },
         { x: midCheckpoint.x, y: midCheckpoint.y, kind: 'checkpoint' },
+        { x: macroToPx(2), y: macroToPx(3), kind: 'switch', targetId: 'switch_1' },
         { x: midCheckpoint2.x, y: midCheckpoint2.y, kind: 'checkpoint' },
+        { x: macroToPx(4), y: macroToPx(1), kind: 'timed_switch', targetId: 'timed_switch_1' },
         { x: goal.x, y: goal.y, kind: 'goal' },
       ],
-      placements: (layers) => [
-        { id: 'mirage_1_room', type: 'mirage_room', x: 42, y: 456, behavior: 'static', state: 'intact' },
-        { id: 'mirage_2_food', type: 'mirage_food', x: 480, y: 722, behavior: 'static', state: 'intact' },
-        { id: 'mirage_3_smile', type: 'mirage_smile', x: 664, y: 216, behavior: 'static', state: 'intact' },
-        { id: 'mirage_4_house', type: 'mirage_house', x: 574, y: 320, behavior: 'static', state: 'intact' },
+      placements: (layers, { spawn, midCheckpoint, midCheckpoint2, goal, zones, whirlwindDropZones, currentPlacements }) => {
+        const base = [
+          { id: 'mirage_1_room', type: 'mirage_room', x: 42, y: 456, behavior: 'static', state: 'intact' },
+          { id: 'mirage_2_food', type: 'mirage_food', x: 480, y: 722, behavior: 'static', state: 'intact' },
+          { id: 'mirage_3_smile', type: 'mirage_smile', x: 664, y: 152, behavior: 'static', state: 'intact' },
+          { id: 'mirage_4_house', type: 'mirage_house', x: 588, y: 320, behavior: 'static', state: 'intact' },
 
-        ...placeWallCactusStrip(layers, 'cactus_w1', 0, 3, 'V', -1, 4, 3),
-        ...placeWallCactusStrip(layers, 'cactus_w2', 2, 4, 'H', 1, 2, 3),
-        ...placeWallCactusStrip(layers, 'cactus_w3', 3, 3, 'V', 1, 0, 3),
-        ...placeWallCactusStrip(layers, 'cactus_w4', 3, 1, 'H', -1, -2, 3),
-      ],
+          createBarrelRun(layers, {
+            id: 'barrel_boulder_1', variant: 'boulder', orient: 'H', gx: 2, gy: 1,
+            minG: 2, maxG: 3, alcoveSide: -1, alcoveFloorId: 7, dryPebble: true, padStartPx: 32, padEndPx: 32,
+          }),
+          vPatrol('whirl_1', 'sand_whirlwind', 0, 2, 3, 38, { minY: 432, maxY: 512 }),
+          hPatrol('whirl_2', 'sand_whirlwind', 2, 3, 4, 38, { minX: 400, maxX: 480 }),
+          vPatrol('whirl_3', 'sand_whirlwind', 3, 1, 2, 38, { minY: 276, maxY: 318 }),
+          ...crumbleSpanAcrossVerticalCorridor(layers, 'crumble_a', 0, 20),
+        ];
+        const segments = [
+          [[1, 2], [0, 2]],
+          [[0, 2], [0, 4]],
+          [[0, 4], [3, 4]],
+          [[3, 4], [3, 1]],
+          [[3, 1], [2, 1]],
+          [[2, 1], [2, 0]],
+          [[2, 4], [2, 3]],
+          [[3, 1], [4, 1]],
+        ];
+        const cactusBelts = lineStage3CanyonCactusBelts(
+          layers,
+          segments,
+          [...currentPlacements, ...base],
+          { spawn, midCheckpoint, midCheckpoint2, goal, zones, whirlwindDropZones }
+        );
+        return [...base, ...cactusBelts];
+      },
     },
 
     // ========================================================================
     // 7. STAGE_4_1: 4-1장: 어두운 골짜기
-    //    5-tile wide road + 4 easy main-roadside memory_lanterns + guilt_echo + accuser_shadow
+    //    R1 & R4: ZERO memory_lantern! guilt_echo, accuser_shadow, crumble_tile,
+    //             switch_plate -> gate_door, timed_switch -> timed_gate, trap_ambush!
     // ========================================================================
     {
       id: 'STAGE_4_1',
       title: '4-1장: 어두운 골짜기',
       spine: [
-        [1, 1], [0, 1], [0, 2], [0, 3],
+        [1, 0], [1, 1], [0, 1], [0, 2], [0, 3],
         [1, 3], [2, 3], [2, 2], [3, 2],
         [3, 1], [3, 0], [4, 0],
       ],
-      spurs: [{ from: [2, 3], to: [3, 3] }],
+      spurs: [
+        { from: [2, 3], to: [3, 3] },
+        { from: [3, 1], to: [4, 1] },
+      ],
       gates: [
         { switchId: 'switch_1', switchNode: [3, 3], gateId: 'gate_1', seg: [[2, 3], [2, 2]] },
+      ],
+      timedGates: [
+        { switchId: 'timed_switch_1', switchNode: [4, 1], gateId: 'timed_gate_1', seg: [[3, 1], [3, 0]] },
       ],
       cp1Node: [1, 3],
       cp2Node: [3, 2],
@@ -1671,30 +2113,32 @@ function buildAll8Blueprints() {
         { x: midCheckpoint.x, y: midCheckpoint.y, kind: 'checkpoint' },
         { x: macroToPx(3), y: macroToPx(3), kind: 'switch', targetId: 'switch_1' },
         { x: midCheckpoint2.x, y: midCheckpoint2.y, kind: 'checkpoint' },
+        { x: macroToPx(4), y: macroToPx(1), kind: 'timed_switch', targetId: 'timed_switch_1' },
         { x: goal.x, y: goal.y, kind: 'goal' },
       ],
-      placements: () => [
-        // 4 Roadside Memory Lanterns placed directly along walkable corridor edges!
-        nodeStatic('lantern_1', 'memory_lantern', 0, 2, -16, 0, { state: 'unlit' }),
-        nodeStatic('lantern_2', 'memory_lantern', 2, 3, -24, 14, { state: 'unlit' }),
-        nodeStatic('lantern_3', 'memory_lantern', 3, 1, 16, 48, { state: 'unlit' }),
-        nodeStatic('lantern_4', 'memory_lantern', 3, 0, -16, -12, { state: 'unlit' }),
-
-        vPatrol('echo_1_demand', 'guilt_echo', 0, 2, 3, 38, { minY: 400, maxY: 468, variant: 'demand', anim: 'demand_idle' }),
-        hPatrol('echo_2_squander', 'guilt_echo', 1, 2, 3, 38, { minX: 304, maxX: 364, variant: 'squander', anim: 'squander_idle' }),
-        vPatrol('echo_3_demand', 'guilt_echo', 3, 0, 1, 38, { minY: 164, maxY: 224, variant: 'demand', anim: 'demand_idle' }),
+      placements: (layers) => [
+        vPatrol('echo_1_demand', 'guilt_echo', 0, 2, 3, 40, { minY: 400, maxY: 468, variant: 'demand', anim: 'demand_idle' }),
+        hPatrol('echo_2_squander', 'guilt_echo', 1, 2, 3, 40, { minX: 304, maxX: 364, variant: 'squander', anim: 'squander_idle' }),
+        hPatrol('echo_3_demand', 'guilt_echo', 2, 3, 2, 40, { minX: 408, maxX: 468, variant: 'demand', anim: 'demand_idle' }),
+        vPatrol('echo_4_squander', 'guilt_echo', 3, 0, 1, 40, { minY: 88, maxY: 156, variant: 'squander', anim: 'squander_idle' }),
 
         { ...nodeStatic('shadow_1', 'accuser_shadow', 0, 3, 18, -14), behavior: 'stalk_shadow', speed: 44, tagIdx: 0 },
         { ...nodeStatic('shadow_2', 'accuser_shadow', 2, 3, 24, -12), behavior: 'stalk_shadow', speed: 44, tagIdx: 1 },
-        vPatrol('shadow_3', 'accuser_shadow', 2, 2, 3, 42, { minY: 416, maxY: 468, tagIdx: 2 }),
-        hPatrol('shadow_4', 'accuser_shadow', 2, 3, 2, 42, { minX: 408, maxX: 468, tagIdx: 3 }),
+        vPatrol('shadow_3', 'accuser_shadow', 2, 2, 3, 44, { minY: 404, maxY: 446, tagIdx: 2 }),
+        hPatrol('shadow_4', 'accuser_shadow', 2, 3, 2, 44, { minX: 412, maxX: 464, tagIdx: 3 }),
         { ...nodeStatic('shadow_5', 'accuser_shadow', 3, 1, 16, 0), behavior: 'stalk_shadow', speed: 44, tagIdx: 4 },
-        hPatrol('shadow_6', 'accuser_shadow', 3, 4, 0, 42, { minX: 584, maxX: 644, tagIdx: 5 }),
+        hPatrol('shadow_6', 'accuser_shadow', 3, 4, 0, 44, { minX: 584, maxX: 644, tagIdx: 5 }),
+
+        ...crumbleSpanAcrossVerticalCorridor(layers, 'crumble_a', 0, 29),
+        ...crumbleSpanAcrossHorizontalCorridor(layers, 'crumble_b', 28, 2),
+        ambushTrap('ambush_1', 3, 1, -10, -8, 'accuser_shadow', 0, 135),
       ],
     },
 
     // ========================================================================
-    // 8. STAGE_4_2: 4-2장: 아버지의 집 마당 (3-Act Redemption Courtyard Climax)
+    // 8. STAGE_4_2: 4-2장: 아버지의 집 마당 (Self-Collapse -> 96-Shadow Climax Courtyard)
+    //    R1 & R4 & R5: ZERO memory_lantern! Preserved courtyard (19..28, 3..18),
+    //                  cp2 at y >= 480 so y <= 260 climax does not prematurely trigger!
     // ========================================================================
     {
       id: 'STAGE_4_2',
@@ -1704,9 +2148,15 @@ function buildAll8Blueprints() {
         [1, 4], [2, 4], [3, 4],
         [3, 3], [2, 3], [2, 2], [2, 1],
       ],
-      spurs: [{ from: [3, 4], to: [4, 4] }],
+      spurs: [
+        { from: [3, 4], to: [4, 4] },
+        { from: [2, 3], to: [1, 3] },
+      ],
       gates: [
-        { switchId: 'switch_1', switchNode: [4, 4], gateId: 'gate_1', seg: [[2, 3], [2, 2]] },
+        { switchId: 'switch_1', switchNode: [4, 4], gateId: 'gate_1', seg: [[3, 4], [3, 3]] },
+      ],
+      timedGates: [
+        { switchId: 'timed_switch_1', switchNode: [1, 3], gateId: 'timed_gate_1', seg: [[2, 3], [2, 2]] },
       ],
       cp1Node: [1, 4],
       cp2Node: [2, 3],
@@ -1754,605 +2204,35 @@ function buildAll8Blueprints() {
         { x: midCheckpoint.x, y: midCheckpoint.y, kind: 'checkpoint' },
         { x: macroToPx(4), y: macroToPx(4), kind: 'switch', targetId: 'switch_1' },
         { x: midCheckpoint2.x, y: midCheckpoint2.y, kind: 'checkpoint' },
+        { x: macroToPx(1), y: macroToPx(3), kind: 'timed_switch', targetId: 'timed_switch_1' },
         { x: goal.x, y: goal.y, kind: 'goal' },
       ],
-      placements: () => [
+      placements: (layers) => [
         { id: 'banquet_home', type: 'banquet_table', x: 384, y: 68, behavior: 'static', state: 'idle' },
         { id: 'father_waiting', type: 'father', x: 384, y: 122, behavior: 'static' },
 
-        // 4 Roadside Memory Lanterns along walkable road!
-        nodeStatic('lantern_1', 'memory_lantern', 0, 2, -14, 0, { state: 'unlit' }),
-        nodeStatic('lantern_2', 'memory_lantern', 0, 4, -14, 14, { state: 'unlit' }),
-        nodeStatic('lantern_3', 'memory_lantern', 3, 4, -14, -14, { state: 'unlit' }),
-        nodeStatic('lantern_4', 'memory_lantern', 2, 2, 16, 16, { state: 'unlit' }),
-
-        vPatrol('echo_1_demand', 'guilt_echo', 0, 2, 3, 38, { minY: 396, maxY: 484, variant: 'demand', anim: 'demand_idle' }),
-        hPatrol('echo_2_squander', 'guilt_echo', 2, 3, 4, 38, { minX: 432, maxX: 496, variant: 'squander', anim: 'squander_idle' }),
-        vPatrol('echo_3_demand', 'guilt_echo', 3, 3, 4, 38, { minY: 584, maxY: 632, variant: 'demand', anim: 'demand_idle' }),
+        vPatrol('echo_1_demand', 'guilt_echo', 0, 2, 3, 40, { minY: 396, maxY: 484, variant: 'demand', anim: 'demand_idle' }),
+        hPatrol('echo_2_squander', 'guilt_echo', 2, 3, 4, 40, { minX: 432, maxX: 496, variant: 'squander', anim: 'squander_idle' }),
+        vPatrol('echo_3_demand', 'guilt_echo', 3, 3, 4, 40, { minY: 548, maxY: 590, variant: 'demand', anim: 'demand_idle' }),
+        vPatrol('echo_4_squander', 'guilt_echo', 2, 2, 3, 40, { minY: 328, maxY: 388, variant: 'squander', anim: 'squander_idle' }),
 
         { ...nodeStatic('shadow_1', 'accuser_shadow', 0, 3, 18, 0), behavior: 'stalk_shadow', speed: 44, tagIdx: 0 },
         { ...nodeStatic('shadow_2', 'accuser_shadow', 2, 4, -12, -16), behavior: 'stalk_shadow', speed: 44, tagIdx: 2 },
         { ...nodeStatic('shadow_3', 'accuser_shadow', 3, 4, 24, 0), behavior: 'stalk_shadow', speed: 44, tagIdx: 4 },
-        hPatrol('shadow_4', 'accuser_shadow', 2, 3, 3, 42, { minX: 448, maxX: 500, tagIdx: 6 }),
+        hPatrol('shadow_4', 'accuser_shadow', 2, 3, 3, 44, { minX: 448, maxX: 500, tagIdx: 6 }),
         { ...nodeStatic('shadow_5', 'accuser_shadow', 2, 2, -18, 12), behavior: 'stalk_shadow', speed: 44, tagIdx: 7 },
+        { ...nodeStatic('shadow_6', 'accuser_shadow', 1, 3, 56, 0), behavior: 'stalk_shadow', speed: 44, tagIdx: 1 },
+
+        ...crumbleSpanAcrossVerticalCorridor(layers, 'crumble_a', 0, 29),
+        ...crumbleSpanAcrossHorizontalCorridor(layers, 'crumble_b', 28, 4),
+        ambushTrap('ambush_1', 3, 3, -12, 8, 'accuser_shadow', -135, 0),
       ],
     },
   ];
 }
 
 // ============================================================================
-// 5. Mathematical Proof Engine (Grid-BFS, Zero Gate-Bypass, Stage 2 3-Tile Blockade
-//    Carob Loop Proof, Stage 2-2 Checkpoint Spacing, Stage 3 Zero Ambush & Mirage Dodge!)
-// ============================================================================
-
-function runTileGridBfs(collisionGrid, startPt, goalPt, extraBlockedTiles = [], useSingleTile = false) {
-  const blocked = [...collisionGrid];
-  for (const [bx, by] of extraBlockedTiles) {
-    if (bx >= 0 && bx < MAP_W && by >= 0 && by < MAP_H) {
-      blocked[by * MAP_W + bx] = 1;
-    }
-  }
-
-  if (useSingleTile) {
-    const canOccupy1x1 = (tx, ty) => tx >= 0 && tx < MAP_W && ty >= 0 && ty < MAP_H && blocked[ty * MAP_W + tx] === 0;
-    const sx = Math.floor(startPt.x / 16);
-    const sy = Math.floor(startPt.y / 16);
-    const gx = Math.floor(goalPt.x / 16);
-    const gy = Math.floor(goalPt.y / 16);
-    if (!canOccupy1x1(sx, sy) || !canOccupy1x1(gx, gy)) return null;
-
-    const prev = new Int32Array(MAP_W * MAP_H).fill(-1);
-    const visited = new Uint8Array(MAP_W * MAP_H);
-    const startIdx = sy * MAP_W + sx;
-    const goalIdx = gy * MAP_W + gx;
-    const queue = [startIdx];
-    visited[startIdx] = 1;
-    const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
-    let head = 0;
-    while (head < queue.length) {
-      const cur = queue[head++];
-      if (cur === goalIdx) break;
-      const cx = cur % MAP_W;
-      const cy = Math.floor(cur / MAP_W);
-      for (const [dx, dy] of dirs) {
-        const nx = cx + dx;
-        const ny = cy + dy;
-        const nIdx = ny * MAP_W + nx;
-        if (nx >= 0 && nx < MAP_W && ny >= 0 && ny < MAP_H && !visited[nIdx] && canOccupy1x1(nx, ny)) {
-          visited[nIdx] = 1;
-          prev[nIdx] = cur;
-          queue.push(nIdx);
-        }
-      }
-    }
-    if (!visited[goalIdx]) return null;
-    const path = [];
-    let cur = goalIdx;
-    while (cur !== -1) {
-      path.push([cur % MAP_W, Math.floor(cur / MAP_W)]);
-      cur = prev[cur];
-    }
-    path.reverse();
-    return path;
-  }
-
-  const canOccupy2x2 = (tx, ty) => {
-    if (tx < 0 || tx + 1 >= MAP_W || ty < 0 || ty + 1 >= MAP_H) return false;
-    return (
-      blocked[ty * MAP_W + tx] === 0 &&
-      blocked[ty * MAP_W + (tx + 1)] === 0 &&
-      blocked[(ty + 1) * MAP_W + tx] === 0 &&
-      blocked[(ty + 1) * MAP_W + (tx + 1)] === 0
-    );
-  };
-
-  // Snap to nearest valid 2x2 anchor within 1 tile if entity sits in a side bay
-  const find2x2Anchor = (pt) => {
-    const bx = Math.floor(pt.x / 16) - 1;
-    const by = Math.floor(pt.y / 16) - 1;
-    for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [-1, 0], [0, -1], [1, 1]]) {
-      if (canOccupy2x2(bx + ox, by + oy)) return [bx + ox, by + oy];
-    }
-    return null;
-  };
-
-  const sAnchor = find2x2Anchor(startPt);
-  const gAnchor = find2x2Anchor(goalPt);
-  if (!sAnchor || !gAnchor) return null;
-
-  const [sx, sy] = sAnchor;
-  const [gx, gy] = gAnchor;
-
-  const prev = new Int32Array(MAP_W * MAP_H).fill(-1);
-  const visited = new Uint8Array(MAP_W * MAP_H);
-  const startIdx = sy * MAP_W + sx;
-  const goalIdx = gy * MAP_W + gx;
-
-  const queue = [startIdx];
-  visited[startIdx] = 1;
-  const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
-
-  let head = 0;
-  while (head < queue.length) {
-    const cur = queue[head++];
-    if (cur === goalIdx) break;
-    const cx = cur % MAP_W;
-    const cy = Math.floor(cur / MAP_W);
-    for (const [dx, dy] of dirs) {
-      const nx = cx + dx;
-      const ny = cy + dy;
-      const nIdx = ny * MAP_W + nx;
-      if (!visited[nIdx] && canOccupy2x2(nx, ny)) {
-        visited[nIdx] = 1;
-        prev[nIdx] = cur;
-        queue.push(nIdx);
-      }
-    }
-  }
-
-  if (!visited[goalIdx]) return null;
-
-  const path = [];
-  let cur = goalIdx;
-  while (cur !== -1) {
-    path.push([(cur % MAP_W) + 1, Math.floor(cur / MAP_W) + 1]);
-    cur = prev[cur];
-  }
-  path.reverse();
-  return path;
-}
-
-function distPointToRect(px, py, rx, ry, rw, rh) {
-  const dx = Math.max(rx - px, 0, px - (rx + rw));
-  const dy = Math.max(ry - py, 0, py - (ry + rh));
-  return Math.hypot(dx, dy);
-}
-
-/**
- * Enforces >= 56px Sanctuary Clearance around `spawn`, `midCheckpoint`, and `midCheckpoint2`
- * against all hazard/patrol bounding segments, `crumble_tile`s, `trap_ambush`es, and `zones[]`!
- */
-function assertSpawnAndCheckpointSanctuary(map) {
-  const safeTypes = new Set([
-    'switch_plate', 'timed_switch', 'gate_door', 'timed_gate',
-    'hay_shelter', 'memory_lantern', 'carob_pod', 'throne',
-    'father', 'elder_brother', 'banquet_table',
-    'mirage_house', 'mirage_room', 'mirage_food', 'mirage_smile',
-  ]);
-  const sanctuaries = [
-    { label: 'spawn', pt: map.spawn },
-    { label: 'midCheckpoint', pt: map.midCheckpoint },
-    { label: 'midCheckpoint2', pt: map.midCheckpoint2 },
-  ];
-
-  for (const { label, pt } of sanctuaries) {
-    for (const z of map.zones || []) {
-      const dz = distPointToRect(pt.x, pt.y, z.x, z.y, z.width, z.height);
-      if (dz < 56) {
-        throw new Error(`${map.id}: ${label} (${pt.x},${pt.y}) is ${dz.toFixed(1)}px (< 56px) from zone ${z.id}!`);
-      }
-    }
-    for (const p of map.placements) {
-      if (safeTypes.has(p.type)) continue;
-      if (p.type === 'pursuer_creditor' && p.spawnDelaySec >= 2.0) continue;
-
-      let d;
-      if (p.behavior === 'patrol_x') {
-        d = distPointToRect(pt.x, pt.y, p.minX, p.y, p.maxX - p.minX, 0);
-      } else if (p.behavior === 'patrol_y') {
-        d = distPointToRect(pt.x, pt.y, p.x, p.minY, 0, p.maxY - p.minY);
-      } else if (p.behavior === 'barrel_spawner') {
-        const bx0 = Math.min(p.startX, p.endX);
-        const by0 = Math.min(p.startY, p.endY);
-        d = distPointToRect(pt.x, pt.y, bx0, by0, Math.abs(p.endX - p.startX), Math.abs(p.endY - p.startY));
-      } else {
-        d = Math.hypot(pt.x - p.x, pt.y - p.y);
-      }
-
-      if (d < 56) {
-        throw new Error(`${map.id}: ${label} (${pt.x},${pt.y}) is ${d.toFixed(1)}px (< 56px) from hazard ${p.id} (${p.type})!`);
-      }
-    }
-  }
-}
-
-const FORBIDDEN_V4_MAP_GIMMICKS = new Set([
-  'bouncer_guard', 'hay_shelter', 'timed_switch', 'timed_gate',
-  'rolling_barrel', 'crumble_tile', 'trap_ambush', 'sand_whirlwind',
-  'slippery_puddle', 'current_tile',
-]);
-
-function assertEntityAndZoneIntegrity(map) {
-  if (Array.isArray(map.zones) && map.zones.length > 0) {
-    throw new Error(`${map.id}: v4.0 live map must have empty zones[], found ${map.zones.length}!`);
-  }
-  if (map.whirlwindDropZones && map.whirlwindDropZones.length > 0) {
-    throw new Error(`${map.id}: v4.0 live map must not contain whirlwindDropZones!`);
-  }
-  for (const p of map.placements) {
-    if (FORBIDDEN_V4_MAP_GIMMICKS.has(p.type)) {
-      throw new Error(`${map.id}: forbidden arcade gimmick '${p.type}' (${p.id}) in v4.0 live map!`);
-    }
-  }
-
-  // Stage 3 requires >= 12 perimeter cactus bumpers while preserving >= 48px clear center walkway
-  if (map.id.startsWith('STAGE_3')) {
-    const cacti = map.placements.filter((p) => p.type === 'cactus');
-    if (cacti.length < 12) {
-      throw new Error(`${map.id}: requires >= 12 perimeter cactus bumpers, found ${cacti.length}!`);
-    }
-  }
-
-  // Zero `trap_ambush` or `hay_shelter` overlapping `zones[]` (`slippery_zone` / `current_stream`)!
-  for (const p of map.placements) {
-    if (p.type !== 'trap_ambush' && p.type !== 'hay_shelter') continue;
-    for (const z of map.zones || []) {
-      const dz = distPointToRect(p.x, p.y, z.x, z.y, z.width, z.height);
-      if (dz < 12) {
-        throw new Error(`${map.id}: ${p.id} (${p.type}) overlaps zone ${z.id}!`);
-      }
-    }
-  }
-
-  // Verify every zone rectangle sits 100% on walkable `collision === 0` tiles!
-  for (const z of map.zones || []) {
-    const tx0 = Math.floor(z.x / 16);
-    const tx1 = Math.floor((z.x + z.width - 1) / 16);
-    const ty0 = Math.floor(z.y / 16);
-    const ty1 = Math.floor((z.y + z.height - 1) / 16);
-    for (let ty = ty0; ty <= ty1; ty += 1) {
-      for (let tx = tx0; tx <= tx1; tx += 1) {
-        if (map.layers.collision[ty * MAP_W + tx] === 1) {
-          throw new Error(`${map.id}: zone ${z.id} overlaps solid tile (${tx}, ${ty})!`);
-        }
-      }
-    }
-  }
-
-  // Verify zero overlap between crumble_tile and gate_door / timed_gate rows!
-  const gates = map.placements.filter((p) => p.type === 'gate_door' || p.type === 'timed_gate');
-  for (const cr of map.placements.filter((p) => p.type === 'crumble_tile')) {
-    for (const g of gates) {
-      if (Math.abs(cr.x - g.x) <= 32 && Math.abs(cr.y - (g.y - 8)) <= 16) {
-        throw new Error(`${map.id}: crumble_tile ${cr.id} overlaps gate ${g.id}!`);
-      }
-    }
-  }
-
-  // Verify every placement & patrol/barrel trajectory sits 100% on `collision === 0` tiles!
-  for (const p of map.placements) {
-    const hb = V3_HITBOXES[p.type];
-    if (!hb) throw new Error(`${map.id}: unknown placement type ${p.type}`);
-
-    const checkAt = (x, y, label) => {
-      const box = getAABB(x, y, hb);
-      const tx0 = Math.max(0, Math.floor(box.left / 16));
-      const tx1 = Math.min(MAP_W - 1, Math.floor((box.right - 0.001) / 16));
-      const ty0 = Math.max(0, Math.floor(box.top / 16));
-      const ty1 = Math.min(MAP_H - 1, Math.floor((box.bottom - 0.001) / 16));
-      for (let ty = ty0; ty <= ty1; ty += 1) {
-        for (let tx = tx0; tx <= tx1; tx += 1) {
-          if (map.layers.collision[ty * MAP_W + tx] === 1) {
-            throw new Error(`${map.id}: ${label} overlaps solid collision tile (${tx}, ${ty})`);
-          }
-        }
-      }
-    };
-
-    if (p.type === 'gate_door' || p.type === 'timed_gate') {
-      checkAt(p.x, p.y, `${p.id} (${p.type})`);
-    } else if (p.behavior === 'patrol_x') {
-      for (let x = p.minX; x <= p.maxX; x += 4) checkAt(x, p.y, `${p.id} (x=${x})`);
-      checkAt(p.maxX, p.y, `${p.id} (maxX)`);
-    } else if (p.behavior === 'patrol_y') {
-      for (let y = p.minY; y <= p.maxY; y += 4) checkAt(p.x, y, `${p.id} (y=${y})`);
-      checkAt(p.x, p.maxY, `${p.id} (maxY)`);
-    } else if (p.behavior === 'barrel_spawner') {
-      if (p.dirY !== 0) {
-        for (let y = p.minY; y <= p.maxY; y += 4) checkAt(p.x, y, `${p.id} (y=${y})`);
-      } else {
-        for (let x = p.minX; x <= p.maxX; x += 4) checkAt(x, p.y, `${p.id} (x=${x})`);
-      }
-    } else if (p.behavior === 'wander_box') {
-      for (let y = p.minY; y <= p.maxY; y += 4) {
-        for (let x = p.minX; x <= p.maxX; x += 4) checkAt(x, y, `${p.id}`);
-      }
-    } else {
-      checkAt(p.x, p.y, `${p.id} (${p.behavior})`);
-    }
-  }
-
-  // Verify every mirage_* / memory_lantern / carob_pod is Grid-BFS reachable from spawn
-  for (const p of map.placements) {
-    if (
-      !p.type.startsWith('mirage_')
-      && p.type !== 'memory_lantern'
-      && p.type !== 'carob_pod'
-    ) {
-      continue;
-    }
-    const reachPath = runTileGridBfs(map.layers.collision, map.spawn, { x: p.x, y: p.y }, [], true);
-    if (!reachPath) {
-      throw new Error(`${map.id}: ${p.id} (${p.type}) at (${p.x},${p.y}) is NOT reachable from spawn!`);
-    }
-  }
-
-  // Verify >= 48px clearance between every switch waypoint and nearby moving/static hazards
-  const switchWps = (map.waypoints || []).filter((w) => w.kind === 'switch');
-  const hazardSafeTypes = new Set([
-    'father', 'banquet_table', 'throne', 'pursuer_creditor',
-    'carob_pod', 'hay_shelter', 'gate_door', 'timed_gate', 'timed_switch',
-    'switch_plate', 'cactus', 'memory_lantern',
-    'mirage_house', 'mirage_room', 'mirage_food', 'mirage_smile',
-  ]);
-  for (const sw of switchWps) {
-    for (const p of map.placements) {
-      if (hazardSafeTypes.has(p.type)) continue;
-      const d = Math.hypot(sw.x - p.x, sw.y - p.y);
-      if (d < 48) {
-        throw new Error(`${map.id}: switch_plate (${sw.x},${sw.y}) is ${d.toFixed(1)}px (< 48px) from hazard ${p.id} (${p.type})!`);
-      }
-    }
-  }
-}
-
-/**
- * Exhaustive Mathematical Proof for Stage 2 (`MASTER_PLAN.md` v3.1 §5.1 #2):
- * For EVERY `carob_pod` C in `STAGE_2_1` & `STAGE_2_2` and EVERY walkable tile P within
- * Euclidean distance `[56px, 160px]` of C, blocking a `3-tile (48px)` radius around P
- * MUST still leave a valid Grid-BFS escape path `C -> goal`!
- */
-function assertStage2CarobLoops(map, fullGridTrace = []) {
-  const carobs = map.placements.filter((p) => p.type === 'carob_pod');
-  if (carobs.length < 10 || carobs.length > 12) {
-    throw new Error(`${map.id}: expected 10..12 carob_pod placements, found ${carobs.length}`);
-  }
-
-  let onMainPathCount = 0;
-  for (const c of carobs) {
-    if (fullGridTrace.length > 0) {
-      let minDist = Infinity;
-      for (const [cx, cy] of fullGridTrace) {
-        const d = Math.hypot(cx * 16 - c.x, cy * 16 - c.y);
-        if (d < minDist) minDist = d;
-      }
-      if (minDist <= 42) onMainPathCount += 1;
-    }
-
-    for (let py = 0; py < MAP_H; py += 1) {
-      for (let px = 0; px < MAP_W; px += 1) {
-        if (map.layers.collision[py * MAP_W + px] !== 0) continue;
-        const pCenterX = px * 16 + 8;
-        const pCenterY = py * 16 + 8;
-        const dist = Math.hypot(pCenterX - c.x, pCenterY - c.y);
-        if (dist < 56 || dist > 160) continue;
-        const cxTile = Math.floor(c.x / 16) * 16 + 8;
-        const cyTile = Math.floor(c.y / 16) * 16 + 8;
-        if (Math.hypot(pCenterX - cxTile, pCenterY - cyTile) <= 48) continue;
-        const gxTile = Math.floor(map.goal.x / 16) * 16 + 8;
-        const gyTile = Math.floor(map.goal.y / 16) * 16 + 8;
-        if (Math.hypot(pCenterX - gxTile, pCenterY - gyTile) <= 52) continue;
-
-        // Block every tile within radius 3 tiles (48px) around P!
-        const blockedDisk = [];
-        for (let by = Math.max(0, py - 3); by <= Math.min(MAP_H - 1, py + 3); by += 1) {
-          for (let bx = Math.max(0, px - 3); bx <= Math.min(MAP_W - 1, px + 3); bx += 1) {
-            if (Math.hypot((bx - px) * 16, (by - py) * 16) <= 48) {
-              blockedDisk.push([bx, by]);
-            }
-          }
-        }
-
-        const escapePath = runTileGridBfs(
-          map.layers.collision,
-          { x: c.x, y: c.y },
-          map.goal,
-          blockedDisk,
-          true
-        );
-        if (!escapePath) {
-          throw new Error(
-            `${map.id}: DEAD-END CAROB DETECTED at ${c.id} (${c.x},${c.y}) when pursuer blocks 48px around tile (${px},${py})!`
-          );
-        }
-      }
-    }
-  }
-  if (fullGridTrace.length > 0 && onMainPathCount < 8) {
-    throw new Error(`${map.id}: expected >= 8 carob_pod placements directly along main spine road, found ${onMainPathCount}!`);
-  }
-  return true;
-}
-
-function assertMirageAndStationaryHazardsDodgeable(map) {
-  const hazardBlockedTiles = [];
-
-  for (const p of map.placements) {
-    if (
-      map.id === 'STAGE_3_2' &&
-      (p.type === 'mirage_room' || p.type === 'mirage_food' || p.type === 'mirage_smile' || p.type === 'mirage_house')
-    ) {
-      for (let ty = 0; ty < MAP_H; ty += 1) {
-        for (let tx = 0; tx < MAP_W; tx += 1) {
-          if (Math.hypot(tx * 16 + 8 - p.x, ty * 16 + 8 - p.y) <= 40) {
-            hazardBlockedTiles.push([tx, ty]);
-          }
-        }
-      }
-    } else if (p.type === 'wine_table' || p.type === 'luxury_chest' || p.type === 'cactus') {
-      const box = getAABB(p.x, p.y, V3_HITBOXES[p.type]);
-      const tx0 = Math.floor(box.left / 16);
-      const tx1 = Math.floor((box.right - 0.001) / 16);
-      const ty0 = Math.floor(box.top / 16);
-      const ty1 = Math.floor((box.bottom - 0.001) / 16);
-      for (let ty = ty0; ty <= ty1; ty += 1) {
-        for (let tx = tx0; tx <= tx1; tx += 1) hazardBlockedTiles.push([tx, ty]);
-      }
-    }
-  }
-
-  if (hazardBlockedTiles.length === 0) return;
-
-  for (let i = 0; i < map.waypoints.length - 1; i += 1) {
-    const safeLeg = runTileGridBfs(
-      map.layers.collision,
-      map.waypoints[i],
-      map.waypoints[i + 1],
-      hazardBlockedTiles
-    );
-    if (!safeLeg) {
-      throw new Error(
-        `${map.id}: Stationary hazard or Stage 3-2 mirage blocks >=32px dodgeable lane on waypoint leg ${i}->${i + 1}!`
-      );
-    }
-  }
-}
-
-function verifyAndAnnotateMapBfs(map, gateMetaList, timedGateMetaList) {
-  if (
-    map.layers.ground.length !== 2304 ||
-    map.layers.props.length !== 2304 ||
-    map.layers.collision.length !== 2304
-  ) {
-    throw new Error(`${map.id}: layers must be exact length 2304 (48x48)`);
-  }
-
-  assertEntityAndZoneIntegrity(map);
-  assertSpawnAndCheckpointSanctuary(map);
-  assertMirageAndStationaryHazardsDodgeable(map);
-
-  // Verify every `memory_lantern`, `hay_shelter`, and `carob_pod` is 100% reachable from `spawn`!
-  for (const p of map.placements) {
-    if (p.type !== 'memory_lantern' && p.type !== 'hay_shelter' && p.type !== 'carob_pod') continue;
-    const reach = runTileGridBfs(map.layers.collision, map.spawn, { x: p.x, y: p.y }, [], true);
-    if (!reach) {
-      throw new Error(`${map.id}: ${p.id} (${p.type}) at (${p.x},${p.y}) is unreachable from spawn!`);
-    }
-  }
-
-  // Closed-Gate Zero-Bypass Proof (BOTH 2x2 AND strict 1x1 flood-fill for `gate_door` & `timed_gate`!)
-  for (const gm of [...gateMetaList, ...timedGateMetaList]) {
-    const sw = map.placements.find((p) => p.id === gm.switchId);
-    if (!sw) throw new Error(`${map.id}: missing switch ${gm.switchId}`);
-
-    const pathToSwitchWhileClosed = runTileGridBfs(
-      map.layers.collision,
-      map.spawn,
-      { x: sw.x, y: sw.y },
-      gm.chokeTiles
-    );
-    if (!pathToSwitchWhileClosed) {
-      throw new Error(`${map.id}: switch ${gm.switchId} is unreachable while ${gm.id} is closed!`);
-    }
-
-    const bypass2x2 = runTileGridBfs(map.layers.collision, map.spawn, map.goal, gm.chokeTiles, false);
-    const bypass1x1 = runTileGridBfs(map.layers.collision, map.spawn, map.goal, gm.chokeTiles, true);
-    if (bypass2x2 !== null || bypass1x1 !== null) {
-      throw new Error(`${map.id}: CLOSED-GATE BYPASS DETECTED (1x1 or 2x2)! Goal is reachable without opening ${gm.id}!`);
-    }
-  }
-
-  // True Sequential Grid-BFS Shortest Path & Checkpoint Ratio Audit
-  const counts = { UP: 0, DOWN: 0, LEFT: 0, RIGHT: 0 };
-  const fullGridTrace = [];
-  let cp1Step = null;
-  let cp2Step = null;
-  let runningSteps = 0;
-
-  for (let i = 0; i < map.waypoints.length - 1; i += 1) {
-    const leg = runTileGridBfs(map.layers.collision, map.waypoints[i], map.waypoints[i + 1]);
-    if (!leg) {
-      throw new Error(`${map.id}: Grid-BFS failed between waypoint ${i} and ${i + 1}!`);
-    }
-    for (let s = 0; s < leg.length - 1; s += 1) {
-      const [x0, y0] = leg[s];
-      const [x1, y1] = leg[s + 1];
-      if (y1 < y0) counts.UP += 1;
-      else if (y1 > y0) counts.DOWN += 1;
-      else if (x1 < x0) counts.LEFT += 1;
-      else if (x1 > x0) counts.RIGHT += 1;
-      fullGridTrace.push(leg[s]);
-      runningSteps += 1;
-    }
-    const nextWp = map.waypoints[i + 1];
-    if (nextWp.kind === 'checkpoint') {
-      if (cp1Step === null) cp1Step = runningSteps;
-      else cp2Step = runningSteps;
-    }
-    if (i === map.waypoints.length - 2) {
-      fullGridTrace.push(leg[leg.length - 1]);
-    }
-  }
-
-  // Stage 2 Exhaustive 3-Tile Blockade Carob Loop + Mandatory True-Shortest Path (>= 1150px & >= 8 carobs) Proof!
-  let carobLoopVerified;
-  if (map.id.startsWith('STAGE_2')) {
-    const mandatoryWps = map.waypoints.filter((w) => w.kind === 'spawn' || w.kind === 'switch' || w.kind === 'goal');
-    const trueShortestTrace = [];
-    for (let i = 0; i < mandatoryWps.length - 1; i += 1) {
-      const mLeg = runTileGridBfs(map.layers.collision, mandatoryWps[i], mandatoryWps[i + 1]);
-      if (!mLeg) {
-        throw new Error(`${map.id}: Mandatory shortest BFS failed leg ${i}->${i + 1}!`);
-      }
-      for (let s = 0; s < mLeg.length - 1; s += 1) trueShortestTrace.push(mLeg[s]);
-      if (i === mandatoryWps.length - 2) trueShortestTrace.push(mLeg[mLeg.length - 1]);
-    }
-    const trueShortestPx = Math.max(0, trueShortestTrace.length - 1) * 16;
-    if (trueShortestPx < 1150) {
-      throw new Error(`${map.id}: TRUE shortest mandatory path ${trueShortestPx}px < required 1150px!`);
-    }
-    carobLoopVerified = assertStage2CarobLoops(map, trueShortestTrace);
-  }
-
-  const totalSteps = counts.UP + counts.DOWN + counts.LEFT + counts.RIGHT;
-  const totalPx = totalSteps * 16;
-  const share = {
-    UP:    Number((counts.UP / totalSteps).toFixed(4)),
-    DOWN:  Number((counts.DOWN / totalSteps).toFixed(4)),
-    LEFT:  Number((counts.LEFT / totalSteps).toFixed(4)),
-    RIGHT: Number((counts.RIGHT / totalSteps).toFixed(4)),
-  };
-
-  if (totalPx < 1100) {
-    throw new Error(`${map.id}: Grid-BFS shortest path ${totalPx}px < required 1100px!`);
-  }
-  for (const dir of ['UP', 'DOWN', 'LEFT', 'RIGHT']) {
-    if (share[dir] < 0.15) {
-      throw new Error(`${map.id}: direction ${dir} share ${share[dir]} < required 0.15!`);
-    }
-  }
-
-  const directCp2ToGoal = runTileGridBfs(map.layers.collision, map.midCheckpoint2, map.goal);
-  const cp2ToGoalPx = directCp2ToGoal ? (directCp2ToGoal.length - 1) * 16 : 0;
-  const cp1Ratio = cp1Step !== null ? Number((cp1Step / totalSteps).toFixed(4)) : undefined;
-  const cp2Ratio = cp2Step !== null ? Number((cp2Step / totalSteps).toFixed(4)) : undefined;
-
-  if (map.id === 'STAGE_2_2') {
-    if (cp1Ratio < 0.24 || cp1Ratio > 0.42) {
-      throw new Error(`STAGE_2_2: cp1Ratio ${cp1Ratio} outside required [0.24, 0.42]!`);
-    }
-    if (cp2Ratio < 0.50 || cp2Ratio > 0.70) {
-      throw new Error(`STAGE_2_2: cp2Ratio ${cp2Ratio} outside required [0.50, 0.70]!`);
-    }
-    if (cp2ToGoalPx < 240) {
-      throw new Error(`STAGE_2_2: cp2ToGoalPx ${cp2ToGoalPx}px < required 240px!`);
-    }
-  }
-
-  map.bfsVerification = {
-    totalPx,
-    share,
-    cp1Ratio,
-    cp2Ratio,
-    cp2ToGoalPx,
-    ...(carobLoopVerified !== undefined ? { carobLoopVerified } : {}),
-  };
-  map.directionShare = { ...share };
-  return { counts, totalPx, share, fullGridTrace, cp1Ratio, cp2Ratio, cp2ToGoalPx, carobLoopVerified };
-}
-
-// ============================================================================
-// 6. Full 768x768 V3.2 Map Preview Renderer (Zones, Vision Cones, Drop Swirls & 12 Gimmicks!)
+// 5. Full 768x768 V4.1 Map Preview Renderer (Zones, Vision Cones, Drop Swirls & 11 Gimmicks!)
 // ============================================================================
 
 function loadPngSync(filePath) {
@@ -2626,7 +2506,7 @@ function renderMapPreview(map, tileSheetPng, manifest, spritePngs, fullGridTrace
     }
   }
 
-  // 6) Vision Cones (92px, ±28°), Temptation Rings, Mirage 40px Rings, Guilt Echo Rings & Lantern Safe Aura Rings!
+  // 6) Vision Cones (92px, ±28°), Temptation Rings, Mirage 40px Rings & Guilt Echo Rings!
   const temptTypes = new Set(['wine_table', 'feast_cart', 'party_dancer', 'temptress', 'luxury_chest']);
   for (const p of map.placements) {
     if (p.hasVisionCone) {
@@ -2634,14 +2514,12 @@ function renderMapPreview(map, tileSheetPng, manifest, spritePngs, fullGridTrace
       drawVisionConeFan(out, p.x, p.y - 6, angle, p.visionRange || 92, p.visionHalfAngleDeg || 28);
     }
     if (temptTypes.has(p.type)) {
-      drawCircleRingRgb(out, p.x, p.y - 2, 16, RGB_MAP.get(C.CRIMSON), 0.7);
+      drawCircleRingRgb(out, p.x, p.y - 2, 16, RGB_MAP.get(p.funnel ? C.GOLD : C.CRIMSON), 0.7);
     } else if (
       map.id === 'STAGE_3_2' &&
       (p.type === 'mirage_room' || p.type === 'mirage_food' || p.type === 'mirage_smile' || p.type === 'mirage_house')
     ) {
       drawCircleRingRgb(out, p.x, p.y, 40, RGB_MAP.get(C.CYAN), 0.5);
-    } else if (p.type === 'memory_lantern') {
-      drawCircleRingRgb(out, p.x, p.y, 36, RGB_MAP.get(C.GOLD_HI), 0.55);
     } else if (p.type === 'carob_pod') {
       drawCircleRingRgb(out, p.x, p.y - 2, 10, RGB_MAP.get(C.SPROUT), 0.85);
     } else if (p.type === 'guilt_echo') {
@@ -2667,7 +2545,6 @@ function renderMapPreview(map, tileSheetPng, manifest, spritePngs, fullGridTrace
     else if (p.type === 'rolling_barrel') { row = p.variant === 'boulder' ? 1 : 0; col = 0; }
     else if (p.type === 'sand_whirlwind') { row = 0; col = 1; }
     else if (p.type === 'guilt_echo') { row = p.variant === 'squander' ? 1 : 0; col = 0; }
-    else if (p.type === 'memory_lantern') { row = 0; col = 1; }
 
     const item = {
       type: p.type,
@@ -2789,22 +2666,7 @@ function main() {
     fs.copyFileSync(path.join(OUT_MAPS, `${sub}.json`), path.join(OUT_MAPS, `${legacy}.json`));
   }
 
-  const aggSteps = aggCounts.UP + aggCounts.DOWN + aggCounts.LEFT + aggCounts.RIGHT;
-  const aggShare = {
-    UP:    aggCounts.UP / aggSteps,
-    DOWN:  aggCounts.DOWN / aggSteps,
-    LEFT:  aggCounts.LEFT / aggSteps,
-    RIGHT: aggCounts.RIGHT / aggSteps,
-  };
-
-  if (aggTotalPx < 9600) {
-    throw new Error(`Aggregate 8-stage Grid-BFS distance ${aggTotalPx}px < required 9600px!`);
-  }
-  for (const dir of ['UP', 'DOWN', 'LEFT', 'RIGHT']) {
-    if (aggShare[dir] < 0.15) {
-      throw new Error(`Aggregate direction ${dir} share ${aggShare[dir].toFixed(4)} < required 0.15!`);
-    }
-  }
+  const aggShare = assertAggregateMapMetrics(aggCounts, aggTotalPx);
 
   console.log(
     `[TOTAL 8 STAGES] ${aggTotalPx} px (>= 9,600px) | UP ${(aggShare.UP * 100).toFixed(1)}% | DOWN ${(aggShare.DOWN * 100).toFixed(1)}% | LEFT ${(aggShare.LEFT * 100).toFixed(1)}% | RIGHT ${(aggShare.RIGHT * 100).toFixed(1)}%`

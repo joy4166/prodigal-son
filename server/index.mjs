@@ -110,8 +110,15 @@ export function createGameServer({
 
   const httpServer = http.createServer((req, res) => {
     const method = req.method || 'GET';
-    const parsedUrl = new URL(req.url || '/', 'http://localhost');
-    const pathname = decodeURIComponent(parsedUrl.pathname);
+    let pathname;
+    try {
+      const parsedUrl = new URL(req.url || '/', 'http://localhost');
+      pathname = decodeURIComponent(parsedUrl.pathname);
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
 
     if (pathname === '/healthz') {
       if (method !== 'GET' && method !== 'HEAD') {

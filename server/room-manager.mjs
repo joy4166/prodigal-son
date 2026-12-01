@@ -143,6 +143,12 @@ export class RoomManager {
     player.inputDirs = { UP: false, DOWN: false, LEFT: false, RIGHT: false };
 
     const connectedSlots = this.getConnectedSlots(room);
+    if (room.roomState === 'PLAYING' && ARCADE_STAGES.includes(room.stage)) {
+      room.minConnectedPlayersAcrossStages = Math.min(
+        room.minConnectedPlayersAcrossStages,
+        connectedSlots.length
+      );
+    }
     if (connectedSlots.length === 0) {
       room.allDisconnectedAt = Date.now();
     } else if (room.hostSlot === player.slotIndex) {
@@ -782,9 +788,10 @@ export class RoomManager {
 
   handleSimEvent(room, evt) {
     if (evt.type === 'stage_changed') {
+      const prevStage = room.stage;
       room.stage = evt.stage;
       const connectedCount = this.getConnectedSlots(room).length;
-      if (ARCADE_STAGES.includes(evt.stage)) {
+      if (ARCADE_STAGES.includes(evt.stage) || ARCADE_STAGES.includes(prevStage)) {
         room.minConnectedPlayersAcrossStages = Math.min(
           room.minConnectedPlayersAcrossStages,
           connectedCount
@@ -830,6 +837,17 @@ export class RoomManager {
     }
 
     if (evt.type === 'comic_state') {
+      const prevStage = room.stage;
+      if (evt.payload?.sequence && evt.payload.sequence !== room.stage) {
+        room.stage = evt.payload.sequence;
+        if (ARCADE_STAGES.includes(prevStage)) {
+          room.minConnectedPlayersAcrossStages = Math.min(
+            room.minConnectedPlayersAcrossStages,
+            this.getConnectedSlots(room).length
+          );
+        }
+        this.broadcastRoster(room);
+      }
       this.broadcastRoom(room, S2C_TYPES.COMIC_STATE, evt.payload);
       return;
     }

@@ -11,6 +11,7 @@ import {
   DIRS,
   DIR_META,
   FX_EVENTS,
+  OBJECTIVE_HINT_STALL_SEC,
   PROMPT_IDS,
   STAGE_BRIEFINGS,
   STAGE_CONFIG,
@@ -111,7 +112,7 @@ const UI_ICONS = Object.freeze({
   carob: '/assets/ui/icon_carob.png',
   wind: '/assets/ui/icon_wind_arrow.png',
   ring: '/assets/ui/icon_grace_ring.png',
-  lantern: '/assets/ui/icon_lantern.png',
+  alert: '/assets/ui/icon_alert_bang.png',
   trophy: '/assets/ui/icon_trophy.png',
 });
 
@@ -171,6 +172,7 @@ const state = {
   shockwaves: [],
   shockwave: null,
   climaxBeat: 0,
+  screenShakeMs: 0,
   briefing: null,
   comicState: null,
   activePromptId: null,
@@ -241,6 +243,7 @@ const el = {
   hudSecondaryStat: document.getElementById('hud-secondary-stat'),
   canvasBezel: document.getElementById('canvas-bezel'),
   canvas: document.getElementById('game-canvas'),
+  fxOverlayLayer: document.getElementById('fx-overlay-layer'),
   guiltTagsLayer: document.getElementById('guilt-tags-layer'),
   worldPopupsLayer: document.getElementById('world-popups-layer'),
   worldBubble: document.getElementById('world-speech-bubble'),
@@ -414,6 +417,7 @@ function syncDebugState() {
       state.roleChangedThisStage || didRoleChangeForStage(state.stage, Math.max(1, state.players.length || 1))
     ),
     stageRetries: Number(state.stageRetries ?? state.stats?.stageRetries ?? 0),
+    noProgressSec: Number(state.stats?.noProgressSec ?? 0),
     footstepCount: Number(worldRenderer.lastFootstepCount || 0),
     roomCode: state.roomCode,
     teamName: state.teamName,
@@ -462,6 +466,15 @@ function syncDebugState() {
     gracePath: state.gracePath ? { ...state.gracePath } : null,
     dawnWaveProgress: state.dawnWaveProgress ?? null,
     climaxBeat: state.climaxBeat,
+    selfCollapsed: Boolean(
+      state.phase === 'SELF_COLLAPSE' || state.stats?.selfCollapse || state.prodigal?.kneeling
+    ),
+    overlayCoinCount: Number(comicPlayer.getOverlayCoinCount?.() ?? 0),
+    overlayCoinCanvasActive: Boolean(
+      comicPlayer.isOverlayCanvasActive?.() && el.fxOverlayLayer && !el.fxOverlayLayer.hidden
+    ),
+    overlayCoinMaxBounds: comicPlayer.getOverlayCoinMaxBounds?.() ?? null,
+    overlayCoinBounds: comicPlayer.getOverlayCoinMaxBounds?.() ?? null,
     shockwavesCount: state.shockwaves.length,
     activePromptId: state.activePromptId,
     activePrompts: state.activePromptId ? [state.activePromptId] : [],
@@ -615,6 +628,7 @@ function setScreen(mode) {
     el.guiltTagsLayer.hidden = true;
     if (el.worldPopupsLayer) el.worldPopupsLayer.hidden = true;
     el.stageBriefingOverlay.hidden = true;
+    comicPlayer.clearOverlayFx(el.fxOverlayLayer);
   }
   if (mode !== 'complete') {
     clearEndingTimers();
@@ -684,6 +698,7 @@ function renderWaitingLobby() {
     left.appendChild(badge);
 
     const nameSpan = document.createElement('span');
+    nameSpan.className = 'slot-nickname';
     nameSpan.textContent = p
       ? `${p.nickname}${isMe ? ' (나)' : ''}${p.connected ? '' : ' [연결끊김]'}`
       : '빈 자리 (초대 대기)';
@@ -955,6 +970,9 @@ function computeHudGoalText() {
   if (state.phase === 'STAGE_BRIEFING') {
     return '내 화살표를 확인하고 출발!';
   }
+  if (state.phase === 'SELF_COLLAPSE') {
+    return '절망 속에 주저앉았어요…';
+  }
   if (state.phase !== 'PLAYING') {
     return '이야기 장면을 함께 보세요!';
   }
@@ -962,16 +980,23 @@ function computeHudGoalText() {
     return '화살표를 연타해 일어나세요!';
   }
   if (state.stage.startsWith('STAGE_2') && (state.stats?.hunger ?? 100) <= 55) {
-    return '길 위 열매를 먹으며 가세요!';
+    return '우리 속 열매를 챙기세요!';
+  }
+  if (
+    state.stage.startsWith('STAGE_3') &&
+    state.prodigal?.stunned &&
+    (state.prodigal?.z || 0) <= 0.5
+  ) {
+    return '가시에 찔렸어요! 잠시 멈춤!';
   }
   if (state.stage.startsWith('STAGE_4') && (state.stats?.guilt ?? 0) >= 50) {
-    return '등불을 밝혀 어둠을 씻으세요!';
+    return '죄책감을 견디며 나아가세요!';
   }
   if (state.stage.startsWith('STAGE_3') && state.stats?.windWarnDir) {
     return '바람 바뀜! 가시를 피하세요!';
   }
-  if (state.waypoint?.kind === 'switch') {
-    return '노란 발판 밟아 문을 여세요!';
+  if (state.waypoint?.kind === 'switch' || state.waypoint?.kind === 'timed_switch') {
+    return '발판을 밟아 문을 여세요!';
   }
   if (state.stage === 'STAGE_1_2' && state.waypoint?.kind === 'goal') {
     return '북쪽 황금 왕좌로 나아가세요!';
@@ -985,7 +1010,10 @@ function computeHudGoalText() {
   if (state.stage === 'STAGE_4_2' && state.waypoint?.kind === 'goal') {
     return '아버지의 집 대문으로 가세요!';
   }
-  return '황금 발자국을 따라가세요!';
+  if ((state.stats?.noProgressSec ?? 0) >= OBJECTIVE_HINT_STALL_SEC) {
+    return '바닥 힌트를 따라가세요!';
+  }
+  return '목표 지점을 향해 가세요!';
 }
 
 function updateTopHud(nowMs = performance.now()) {
@@ -1090,7 +1118,7 @@ function updateTopHud(nowMs = performance.now()) {
 
   if (state.stage.startsWith('STAGE_4')) {
     if (state.phase === 'PLAYING' || state.phase === 'STAGE_BRIEFING') {
-      setHudIcon(UI_ICONS.lantern, 0);
+      setHudIcon(UI_ICONS.alert, 0);
       const guilt = Math.round(state.stats.guilt ?? 0);
       el.hudStatLabel.textContent = `죄책감 ${guilt}%`;
       el.hudMeterFill.style.width = `${Math.max(4, guilt)}%`;
@@ -1104,17 +1132,35 @@ function updateTopHud(nowMs = performance.now()) {
       return;
     }
 
+    if (state.phase === 'SELF_COLLAPSE') {
+      setHudIcon(UI_ICONS.alert, 0);
+      el.hudStatLabel.textContent = '죄책감 100%';
+      el.hudMeterFill.style.width = '100%';
+      el.hudMeterFill.classList.add('is-danger');
+      el.hudSecondaryStat.textContent = '걸음 멈춤';
+      el.hudSecondaryStat.classList.add('is-warn');
+      return;
+    }
+
+    if (state.phase === 'ENCIRCLEMENT_STUN') {
+      setHudIcon(UI_ICONS.alert, 0);
+      el.hudStatLabel.textContent = '정죄의 포위망!';
+      el.hudMeterFill.style.width = '100%';
+      el.hudMeterFill.classList.add('is-danger');
+      el.hudSecondaryStat.textContent = '어둠 포위';
+      el.hudSecondaryStat.classList.add('is-warn');
+      return;
+    }
+
     setHudIcon(UI_ICONS.ring, 0);
     el.hudStatLabel.textContent =
       state.phase === 'RESTORATION_CUTSCENE'
         ? '아버지의 품 회복!'
-        : state.phase === 'FATHER_RESCUE'
-          ? state.dawnWaveProgress !== undefined
-            ? '새벽 노을 포옹!'
-            : '은혜의 황금 빛길!'
-          : '정죄의 포위망!';
+        : state.dawnWaveProgress !== undefined
+          ? '새벽 노을 포옹!'
+          : '은혜의 황금 빛길!';
     el.hudMeterFill.style.width = state.phase === 'RESTORATION_CUTSCENE' ? '100%' : '92%';
-    el.hudSecondaryStat.textContent = state.phase === 'ENCIRCLEMENT_STUN' ? '어둠 포위' : '구원';
+    el.hudSecondaryStat.textContent = '구원';
     return;
   }
 
@@ -1193,7 +1239,14 @@ function renderSyncPromptDock() {
     : meta.button;
 }
 
-function setNarrativeAndBubble(speaker, text, durationMs = 0, worldAnchor = null, eventKey = '') {
+function setNarrativeAndBubble(
+  speaker,
+  text,
+  durationMs = 0,
+  worldAnchor = null,
+  eventKey = '',
+  phaseOverride = null
+) {
   clearTimeout(state.narrativeClearTimer);
   const labelKo = resolveSpeakerLabelKo(speaker, eventKey);
   el.narrativeSpeaker.textContent = labelKo;
@@ -1203,13 +1256,18 @@ function setNarrativeAndBubble(speaker, text, durationMs = 0, worldAnchor = null
   if (ARCADE_STAGES.includes(state.stage) && speaker !== 'SYSTEM') {
     // Keep PLAYING barks brisk (<= 2100ms) so map hazards stay unobstructed; climax cutscenes keep full duration
     const rawTtl = durationMs > 0 ? durationMs : 3000;
-    const ttl = state.phase === 'PLAYING' ? Math.min(rawTtl, 2100) : rawTtl;
+    const effectivePhase = phaseOverride || state.phase;
+    const ttl =
+      effectivePhase === 'PLAYING' && eventKey !== 's1_climax_cheer'
+        ? Math.min(rawTtl, 2100)
+        : rawTtl;
     state.activeBubble = {
       speaker,
       labelKo,
       text,
       worldX: worldAnchor?.x ?? null,
       worldY: worldAnchor?.y ?? null,
+      climaxDocked: effectivePhase !== 'PLAYING',
       expiresAtMs: durationMs === 0 ? Infinity : performance.now() + ttl,
     };
     el.worldBubble.dataset.speaker = speaker;
@@ -1218,6 +1276,8 @@ function setNarrativeAndBubble(speaker, text, durationMs = 0, worldAnchor = null
   } else {
     state.activeBubble = null;
     el.worldBubble.hidden = true;
+    el.worldBubble.style.left = '';
+    el.worldBubble.style.top = '';
   }
 
   if (durationMs > 0) {
@@ -1322,12 +1382,14 @@ function updateWorldBubblePosition(nowMs) {
   ) {
     el.worldBubble.hidden = true;
     el.worldBubble.classList.remove('is-climax-docked');
+    el.worldBubble.style.left = '';
+    el.worldBubble.style.top = '';
     return;
   }
 
   el.worldBubble.hidden = false;
 
-  if (state.phase !== 'PLAYING') {
+  if (state.phase !== 'PLAYING' || b.climaxDocked) {
     el.worldBubble.classList.add('is-climax-docked');
     el.worldBubble.style.left = '';
     el.worldBubble.style.top = '';
@@ -1391,6 +1453,16 @@ function updateWorldBubblePosition(nowMs) {
   el.worldBubble.style.top = `${top}px`;
 }
 
+let wealthImpactTimer = null;
+function triggerHudWealthImpact() {
+  if (!el.hudPrimaryStat) return;
+  el.hudPrimaryStat.classList.add('is-coin-impact');
+  clearTimeout(wealthImpactTimer);
+  wealthImpactTimer = setTimeout(() => {
+    el.hudPrimaryStat?.classList.remove('is-coin-impact');
+  }, 150);
+}
+
 function triggerSyncConfirm() {
   if (!state.activePromptId) return;
   audio.playSfx('confirm_ready');
@@ -1419,13 +1491,47 @@ function renderFrame(nowMs) {
         },
         nowMs
       );
-      if (comicPlayer.depositActive || isDepositShowcaseHold()) {
+      if (
+        state.stage === 'PROLOGUE' &&
+        (state.comicState?.cutIndex ?? 0) === 2 &&
+        (comicPlayer.depositActive || isDepositShowcaseHold())
+      ) {
+        comicPlayer.renderDepositOverlayOnLayer(
+          el.fxOverlayLayer,
+          {
+            gameCanvas: el.canvas,
+            hudTargetEl: el.hudPrimaryStat,
+            screenEl: el.screenGame,
+            onCoinImpact: triggerHudWealthImpact,
+          },
+          nowMs
+        );
         updateTopHud(nowMs);
+      } else if (el.fxOverlayLayer && !el.fxOverlayLayer.hidden) {
+        comicPlayer.clearOverlayFx(el.fxOverlayLayer);
+      }
+      if (window.__GAME_STATE__) {
+        const bounds = comicPlayer.getOverlayCoinMaxBounds?.() ?? null;
+        window.__GAME_STATE__.overlayCoinCount = Number(comicPlayer.getOverlayCoinCount?.() ?? 0);
+        window.__GAME_STATE__.overlayCoinCanvasActive = Boolean(
+          comicPlayer.isOverlayCanvasActive?.() && el.fxOverlayLayer && !el.fxOverlayLayer.hidden
+        );
+        window.__GAME_STATE__.overlayCoinMaxBounds = bounds;
+        window.__GAME_STATE__.overlayCoinBounds = bounds;
       }
     } else if (ARCADE_STAGES.includes(state.stage)) {
+      if (el.fxOverlayLayer && !el.fxOverlayLayer.hidden) {
+        comicPlayer.clearOverlayFx(el.fxOverlayLayer);
+      }
       worldRenderer.render(state, nowMs);
       if (window.__GAME_STATE__) {
         window.__GAME_STATE__.footstepCount = Number(worldRenderer.lastFootstepCount || 0);
+        window.__GAME_STATE__.noProgressSec = Number(state.stats?.noProgressSec ?? 0);
+        window.__GAME_STATE__.selfCollapsed = Boolean(
+          state.phase === 'SELF_COLLAPSE' || state.stats?.selfCollapse || state.prodigal?.kneeling
+        );
+        window.__GAME_STATE__.overlayCoinCount = 0;
+        window.__GAME_STATE__.overlayCoinCanvasActive = false;
       }
       updateGuiltTagsDom();
       updateWorldPopupsDom();
@@ -1539,6 +1645,9 @@ net.on(S2C_TYPES.COMIC_STATE, (msg) => {
 
   if (msg.phase === 'PROLOGUE_DEPOSIT_SHOWCASE') {
     comicPlayer.ensureShowcaseSynced(msg.showcaseTimerMs);
+  } else if (msg.sequence !== 'PROLOGUE' || msg.cutIndex !== 2) {
+    comicPlayer.depositActive = false;
+    comicPlayer.clearOverlayFx(el.fxOverlayLayer);
   }
 
   setScreen('game');
@@ -1579,6 +1688,8 @@ net.on(S2C_TYPES.STAGE_INIT, (msg) => {
     state.activeBubble = null;
     const map = worldRenderer.maps.get(msg.stage);
     worldRenderer.resetStageSmoothing(map?.spawn || { x: 384, y: 672 });
+    worldRenderer.lastRenderedStage = msg.stage;
+    worldRenderer.screenFlash = null;
   }
 
   setScreen('game');
@@ -1616,15 +1727,19 @@ net.on(S2C_TYPES.STATE_SNAPSHOT, (msg) => {
   state.dawnWaveProgress = msg.dawnWaveProgress;
   state.shockwaves = msg.shockwaves || (msg.shockwave ? [msg.shockwave] : []);
   state.shockwave = msg.shockwave || state.shockwaves[0] || null;
-  state.climaxBeat = msg.climaxBeat || 0;
+  state.climaxBeat = msg.climaxBeat ?? msg.stats?.climaxBeat ?? 0;
+  state.screenShakeMs = Number(msg.screenShakeMs ?? msg.stats?.screenShakeMs ?? 0);
+  if (state.screenShakeMs > 0) {
+    worldRenderer.triggerScreenShake?.(state.screenShakeMs);
+  }
   state.stageRetries = Number(msg.stageRetries ?? msg.stats?.stageRetries ?? 0);
   state.roleChangedThisStage = Boolean(
     msg.roleChangedThisStage ?? didRoleChangeForStage(msg.stage, Math.max(1, state.players.length || 1))
   );
 
-  const isNowKneeling = (state.prodigal?.guiltKneelMs || 0) > 0;
+  const isNowKneeling = state.phase === 'PLAYING' && (state.prodigal?.guiltKneelMs || 0) > 0;
   if (wasKneeling !== isNowKneeling) {
-    controls.setKneelMash(state.phase === 'PLAYING' && isNowKneeling);
+    controls.setKneelMash(isNowKneeling);
     el.myRoleSummary.textContent = isNowKneeling
       ? '방향키 연타 회복!'
       : `내 방향: ${formatDirsKo(state.effectiveDirs)}`;
@@ -1669,7 +1784,8 @@ net.on(S2C_TYPES.NARRATIVE_EVENT, (msg) => {
     msg.text,
     msg.durationMs ?? 0,
     typeof msg.x === 'number' && typeof msg.y === 'number' ? { x: msg.x, y: msg.y } : null,
-    msg.eventKey || ''
+    msg.eventKey || '',
+    msg.phase || null
   );
   if (msg.promptId) {
     state.activePromptId = msg.promptId;
@@ -1687,10 +1803,17 @@ net.on(S2C_TYPES.FX_EVENT, (msg) => {
     audio.playSfx('wealth_deposit');
     return;
   }
+  if (msg.fx === FX_EVENTS.SELF_COLLAPSE) {
+    worldRenderer.triggerScreenShake?.(
+      msg.screenShakeMs ?? msg.shakeMs ?? STAGE_CONFIG.STAGE_4.SELF_COLLAPSE_SHAKE_MS ?? 650
+    );
+  }
   worldRenderer.triggerFx(msg, state.prodigal);
 
   const sfxMap = {
     [FX_EVENTS.TUG_OF_WAR]: 'tug_of_war',
+    [FX_EVENTS.LUXURY_PICKUP]: 'luxury_pickup',
+    [FX_EVENTS.BILL_BOMB]: 'bill_bomb',
     [FX_EVENTS.COIN_LEECH]: 'coin_leech',
     [FX_EVENTS.DEBT_HIT]: 'debt_hit',
     [FX_EVENTS.BANKRUPT]: 'bankrupt',
@@ -1708,12 +1831,13 @@ net.on(S2C_TYPES.FX_EVENT, (msg) => {
     [FX_EVENTS.TRAP_ALERT]: 'trap_alert',
     [FX_EVENTS.CACTUS_BOUNCE]: 'cactus_bounce',
     THORN_PRICK: 'thorn_prick',
+    [FX_EVENTS.THORN_STUN]: 'thorn_stun',
     [FX_EVENTS.WHIRLWIND_TELEPORT]: 'whirlwind_teleport',
     [FX_EVENTS.MIRAGE_FADE]: 'mirage_fade',
     [FX_EVENTS.SHADOW_HIT]: 'shadow_hit',
     [FX_EVENTS.GUILT_ECHO_HIT]: 'guilt_echo_hit',
     [FX_EVENTS.GUILT_OVERWHELM]: 'guilt_overwhelm',
-    [FX_EVENTS.LANTERN_PURIFY]: 'lantern_purify',
+    [FX_EVENTS.SELF_COLLAPSE]: 'self_collapse',
     [FX_EVENTS.GATE_LIGHT_BURST]: 'gate_light_burst',
     [FX_EVENTS.GRACE_PATH_CLEAVE]: 'grace_path_cleave',
     [FX_EVENTS.FATHER_RESCUE]: 'father_rescue',

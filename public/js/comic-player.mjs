@@ -49,7 +49,7 @@ export const COMIC_SCRIPT = Object.freeze({
       file: '/assets/comics/epilogue_3.png',
       speaker: 'NARRATOR',
       caption:
-        '성경은 아버지의 간절한 초대 앞에서 멈춰 섭니다.\n잔칫집 등불이 비치는 맏아들의 두 눈동자는\n아버지의 기쁨을 거절한 채 차갑게 굳어 있었습니다.',
+        '성경은 아버지의 간절한 초대 앞에서 멈춰 섭니다.\n잔칫집 불빛이 비치는 맏아들의 두 눈동자는\n아버지의 기쁨을 거절한 채 차갑게 굳어 있었습니다.',
     },
     {
       file: '/assets/comics/epilogue_4.png',
@@ -67,13 +67,44 @@ export class ComicPlayer {
     this.lastKey = '';
     this.fadeStartMs = 0;
 
-    // 2.8s PROLOGUE_DEPOSIT_SHOWCASE fountain FX state (52 upward bursting coins)
+    // 2.8s PROLOGUE_DEPOSIT_SHOWCASE fountain FX state (52 upward bursting coins on #fx-overlay-layer)
     this.depositStartMs = 0;
     this.depositDurationMs = STAGE_CONFIG.PROLOGUE_DEPOSIT_SHOWCASE_SEC * 1000;
     this.depositActive = false;
     this.coins = [];
+    this.overlayCoinCount = 0;
+    this.overlayCoinCanvasActive = false;
+    this.overlayCoinMaxBounds = null;
+    this.overlaySizeCache = { w: 0, h: 0, dpr: 0 };
 
     this.preloadAll();
+  }
+
+  getOverlayCoinCount() {
+    return this.overlayCoinCount;
+  }
+
+  isOverlayCanvasActive() {
+    return this.overlayCoinCanvasActive;
+  }
+
+  getOverlayCoinMaxBounds() {
+    return this.overlayCoinMaxBounds ? { ...this.overlayCoinMaxBounds } : null;
+  }
+
+  clearOverlayFx(overlayCanvas) {
+    this.overlayCoinCount = 0;
+    this.overlayCoinCanvasActive = false;
+    if (overlayCanvas) {
+      const octx = overlayCanvas.getContext('2d');
+      if (octx && overlayCanvas.width > 0 && overlayCanvas.height > 0) {
+        octx.save();
+        octx.setTransform(1, 0, 0, 1, 0, 0);
+        octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+        octx.restore();
+      }
+      overlayCanvas.hidden = true;
+    }
   }
 
   preloadAll() {
@@ -108,32 +139,44 @@ export class ComicPlayer {
       Math.min(maxDefaultMs, Number.isFinite(safeMs) && safeMs > 0 ? safeMs : maxDefaultMs)
     );
     this.depositStartMs = performance.now();
+    this.overlayCoinCount = 0;
+    this.overlayCoinCanvasActive = false;
+    this.overlayCoinMaxBounds = null;
 
-    // 52 real spinning icon_coin.png sprites (>= 45 per MASTER_PLAN v2.1 §4.1) erupting in a wide fan
-    // from pouch (160, 152) across the 4:3 frame and streaming upward into the top-left HUD wealth counter!
+    // 52 real spinning icon_coin.png sprites erupting from pouch (160/320, 152/288)
+    // and arcing unclipped across #fx-overlay-layer directly into #hud-primary-stat.
+    // Tightened stagger (0..0.42s delay, 1.25..1.67s flight) keeps all 52 coins simultaneously
+    // airborne during the peak showcase window (~0.45s..1.22s).
     this.coins = Array.from({ length: 52 }, (_, i) => {
       const fanNorm = ((i % 13) - 6) / 6; // -1..+1 wide fountain fan
       const rowTier = Math.floor(i / 13); // 0..3 staggered waves
-      const delaySec = (i % 20) * 0.068; // staggered 0..1.35s
-      const launchVx = fanNorm * (118 + (rowTier % 2) * 24); // -142..+142 px/s broad horizontal eruption
-      const targetHudX = 36 + ((i * 23) % 132); // top-left HUD wealth label span
+      const delaySec = (i % 16) * 0.028; // 0..0.42s overlapping stagger
+      const launchVx = fanNorm * (124 + (rowTier % 2) * 26); // broad horizontal eruption
       return {
-        startX: 160 + fanNorm * 14,
-        startY: 152 + (i % 3) * 3,
+        pouchNormX: 160 / GAME_WIDTH + (fanNorm * 14) / GAME_WIDTH,
+        pouchNormY: 152 / GAME_HEIGHT + ((i % 3) * 3) / GAME_HEIGHT,
         launchVx,
-        targetX: targetHudX,
-        arcHeight: 42 + (i % 5) * 12,
+        targetOffsetSeed: i * 23,
+        arcHeight: 34 + (i % 5) * 11,
         delaySec,
-        flightSec: 0.92 + (i % 4) * 0.14,
+        flightSec: 1.25 + (i % 4) * 0.14,
         size: i % 3 === 0 ? 16 : 12,
         spinSpeed: 0.011 + (i % 4) * 0.0025,
         sparklePhase: i * 0.73,
+        impactFired: false,
       };
     });
   }
 
   ensureShowcaseSynced(remainingMs) {
     if (this.depositActive) return;
+    if (remainingMs !== undefined && remainingMs !== null) {
+      const safeMs = Number(remainingMs);
+      if (Number.isFinite(safeMs) && safeMs <= 0) {
+        this.depositActive = false;
+        return;
+      }
+    }
     this.triggerDepositFx(remainingMs);
   }
 
@@ -311,41 +354,140 @@ export class ComicPlayer {
     ctx.fillStyle = '#FFF099';
     ctx.fillText(bannerText, 160, by + Math.round(bh / 2));
 
-    // 3) 52 real spinning icon_coin.png sprites fanning wide across the frame up into the top-left HUD!
+    ctx.restore();
+  }
+
+  renderDepositOverlayOnLayer(
+    overlayCanvas,
+    { gameCanvas, hudTargetEl, screenEl, onCoinImpact } = {},
+    nowMs = performance.now()
+  ) {
+    if (!overlayCanvas || !this.depositActive || !gameCanvas || !hudTargetEl || !screenEl) {
+      this.clearOverlayFx(overlayCanvas);
+      return;
+    }
+
+    const elapsedSec = (nowMs - this.depositStartMs) / 1000;
+    const maxSec = this.depositDurationMs / 1000;
+    if (elapsedSec > maxSec) {
+      this.depositActive = false;
+      this.clearOverlayFx(overlayCanvas);
+      return;
+    }
+
+    const screenRect = screenEl.getBoundingClientRect();
+    const canvasRect = gameCanvas.getBoundingClientRect();
+    const hudRect = hudTargetEl.getBoundingClientRect();
+    if (
+      screenRect.width <= 0 ||
+      screenRect.height <= 0 ||
+      canvasRect.width <= 0 ||
+      canvasRect.height <= 0
+    ) {
+      this.clearOverlayFx(overlayCanvas);
+      return;
+    }
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const targetW = Math.max(1, Math.round(screenRect.width * dpr));
+    const targetH = Math.max(1, Math.round(screenRect.height * dpr));
+    if (
+      this.overlaySizeCache.w !== targetW ||
+      this.overlaySizeCache.h !== targetH ||
+      this.overlaySizeCache.dpr !== dpr
+    ) {
+      overlayCanvas.width = targetW;
+      overlayCanvas.height = targetH;
+      this.overlaySizeCache = { w: targetW, h: targetH, dpr };
+    }
+
+    overlayCanvas.hidden = false;
+    const octx = overlayCanvas.getContext('2d');
+    octx.save();
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    octx.imageSmoothingEnabled = false;
+    octx.clearRect(0, 0, screenRect.width, screenRect.height);
+
+    const scaleRef = Math.max(0.75, canvasRect.width / GAME_WIDTH);
+    const targetY = hudRect.top - screenRect.top + hudRect.height * 0.5;
+    const hudSpan = Math.max(24, Math.round(hudRect.width - 16));
+
+    let visibleCount = 0;
+    let frameMinX = Infinity;
+    let frameMinY = Infinity;
+    let frameMaxX = -Infinity;
+    let frameMaxY = -Infinity;
+
     for (const c of this.coins) {
       const localT = (elapsedSec - c.delaySec) / c.flightSec;
       if (localT < 0 || localT > 1.08) continue;
       const u = Math.min(1, localT);
 
-      // Wide fountain fan out first (sin(pi*u)), then converging cleanly into targetHudX at top-left HUD
-      const fanOffset = Math.sin(u * Math.PI) * c.launchVx * 0.68;
-      const cx = c.startX + (c.targetX - c.startX) * (u * u) + fanOffset;
-      const arcLift = Math.sin(u * Math.PI) * c.arcHeight;
-      const cy = c.startY + (4 - c.startY) * Math.pow(u, 1.35) - arcLift;
+      const startX = canvasRect.left - screenRect.left + c.pouchNormX * canvasRect.width;
+      const startY = canvasRect.top - screenRect.top + c.pouchNormY * canvasRect.height;
+      const targetX = hudRect.left - screenRect.left + 8 + (c.targetOffsetSeed % hudSpan);
+
+      const fanOffset = Math.sin(u * Math.PI) * c.launchVx * 0.68 * scaleRef;
+      const cx = startX + (targetX - startX) * (u * u) + fanOffset;
+      const arcLift = Math.sin(u * Math.PI) * c.arcHeight * scaleRef;
+      const cy = startY + (targetY - startY) * Math.pow(u, 1.35) - arcLift;
 
       const drawX = Math.round(cx);
       const drawY = Math.round(cy);
+      const sizePx = Math.round(c.size * Math.min(1.65, Math.max(1, scaleRef * 0.92)));
+      const half = sizePx / 2;
+
       const spinFlip = Math.cos(nowMs * c.spinSpeed + c.sparklePhase);
       const scaleX = Math.max(0.28, Math.abs(spinFlip));
-      const half = c.size / 2;
 
       if (this.coinImg) {
-        ctx.save();
-        ctx.translate(drawX, drawY);
-        ctx.scale(scaleX, 1);
-        ctx.drawImage(this.coinImg, -half, -half, c.size, c.size);
-        ctx.restore();
+        octx.save();
+        octx.translate(drawX, drawY);
+        octx.scale(scaleX, 1);
+        octx.drawImage(this.coinImg, -half, -half, sizePx, sizePx);
+        octx.restore();
+      } else {
+        octx.fillStyle = '#F7C844';
+        octx.fillRect(drawX - half, drawY - half, sizePx, sizePx);
       }
 
-      // Crisp #FFF099 / #FFF6E3 pixel sparkle glints alongside spinning coins
       if (Math.sin(nowMs * 0.018 + c.sparklePhase) > 0.25) {
-        const spX = drawX + (spinFlip >= 0 ? half + 1 : -half - 2);
+        const spX = drawX + (spinFlip >= 0 ? half + 1 : -half - 3);
         const spY = drawY - half + 1;
-        ctx.fillStyle = u < 0.5 ? '#FFF099' : '#FFF6E3';
-        ctx.fillRect(spX, spY, 2, 2);
+        octx.fillStyle = u < 0.5 ? '#FFF099' : '#FFF6E3';
+        octx.fillRect(spX, spY, 3, 3);
       }
+
+      if (localT >= 0.92 && !c.impactFired) {
+        c.impactFired = true;
+        if (typeof onCoinImpact === 'function') {
+          onCoinImpact();
+        }
+      }
+
+      visibleCount += 1;
+      const vxLeft = screenRect.left + drawX - half;
+      const vxRight = screenRect.left + drawX + half;
+      const vyTop = screenRect.top + drawY - half;
+      const vyBottom = screenRect.top + drawY + half;
+      if (vxLeft < frameMinX) frameMinX = vxLeft;
+      if (vyTop < frameMinY) frameMinY = vyTop;
+      if (vxRight > frameMaxX) frameMaxX = vxRight;
+      if (vyBottom > frameMaxY) frameMaxY = vyBottom;
     }
 
-    ctx.restore();
+    octx.restore();
+
+    this.overlayCoinCount = visibleCount;
+    this.overlayCoinCanvasActive = true;
+    if (visibleCount > 0) {
+      const prev = this.overlayCoinMaxBounds;
+      this.overlayCoinMaxBounds = {
+        minX: prev ? Math.min(prev.minX, frameMinX) : frameMinX,
+        minY: prev ? Math.min(prev.minY, frameMinY) : frameMinY,
+        maxX: prev ? Math.max(prev.maxX, frameMaxX) : frameMaxX,
+        maxY: prev ? Math.max(prev.maxY, frameMaxY) : frameMaxY,
+      };
+    }
   }
 }

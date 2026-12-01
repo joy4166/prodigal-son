@@ -1,14 +1,15 @@
 // server/game-sim.mjs
-// Authoritative v3.1 30Hz 2D game simulation across 8 winding 48x48 sub-stages:
+// Authoritative v4.1 30Hz 2D game simulation across 8 winding 48x48 sub-stages:
 // - Shared read-only STAGE_MAP_CACHE (zero per-room map duplication for 200P scalability)
 // - <= 4px substep collision clamping against solid tiles AND closed gate_door / timed_gate AABBs
 // - Live slotInputs bitmasks, opposing-input Tug-of-War jitter, & pure PLAYING activePlayTimeMs
-// - All 12 cooperative gimmicks: patrol, trap_ambush (S1/S2/S4), chase_ai, switch_plate -> gate_door,
-//   crumble_tile, timed_switch + timed_gate (7.5s, anti-trap latched), slippery_zone (wall-stop rule),
-//   current_stream (44 px/s), vision_cone + hay_shelter (curtain/hay), rolling_barrel (104 px/s),
-//   sand_whirlwind (1.2s condense -> active -> 0.9s airborne-immune airlift), and
-//   Stage 4 guilt_burden + guilt_echo + memory_lantern (rising-edge kneel recovery & 1.0s post-kneel immunity)
-// - Stage 4-2 3-Act Redemption Climax: 96 packed hordeShadows -> 56px GRACE_PATH_CLEAVE -> DAWN_EMBRACE -> 12.0s Restoration
+// - Modularized stage rules (server/sim-stage-rules.mjs) & climax state machines (server/sim-climax.mjs)
+// - Diverse gimmicks: patrol, trap_ambush (S1/S2/S4), chase_ai, switch_plate -> gate_door,
+//   crumble_tile, timed_switch + timed_gate (anti-trap latched), slippery_zone (wall-stop rule),
+//   current_stream, vision_cone + hay_shelter (curtain/hay), rolling_barrel,
+//   sand_whirlwind (condense -> active -> airborne-immune airlift), and
+//   Stage 4 guilt_burden + guilt_echo (rising-edge kneel recovery & post-kneel immunity)
+// - Stage 4-2 Self-Collapse -> 96 packed hordeShadows -> 56px GRACE_PATH_CLEAVE -> DAWN_EMBRACE -> 12.0s Restoration
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,8 +43,27 @@ import {
   getWorldAABB,
   normalizePromptId,
   normalizeStageId,
-  withSubjectParticle,
 } from '../shared/constants.mjs';
+import {
+  addStage4Guilt,
+  detonatePendingBillBombs,
+  resetObjectiveProgressTracker,
+  stepStage3Wind,
+  stepStageRules,
+  updateObjectiveProgressTracker,
+} from './sim-stage-rules.mjs';
+import {
+  enterStage3RepentancePrompt,
+  getOrSpawnFatherEntity,
+  spawnHordeBatch,
+  startStage1BankruptcyClimax,
+  startStage2MirageClimax,
+  startStage4Encirclement,
+  startStage4SelfCollapse,
+  stepStage1Climax,
+  stepStage2MirageClimax,
+  stepStage4Climax,
+} from './sim-climax.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -158,7 +178,7 @@ const STAGE_START_LINES = Object.freeze({
     eventKey: 's2_1_start',
     speaker: 'PRODIGAL',
     durationMs: 2200,
-    text: '배가 고파 걸음이 무거워…\n길 위 열매를 먹으며 가자!',
+    text: '배가 고파 걸음이 무거워…\n우리 속 열매를 찾아 먹자!',
   }),
   STAGE_2_2: Object.freeze({
     eventKey: 's2_2_start',
@@ -182,13 +202,13 @@ const STAGE_START_LINES = Object.freeze({
     eventKey: 's4_1_start',
     speaker: 'PRODIGAL',
     durationMs: 2200,
-    text: '죄책감에 앞이 어두워져…\n길가의 등불을 켜며 가자!',
+    text: '죄책감에 발이 무거워…\n그림자를 피해 문을 열자!',
   }),
   STAGE_4_2: Object.freeze({
     eventKey: 's4_2_start',
     speaker: 'PRODIGAL',
     durationMs: 2200,
-    text: '저기 아버지 집 등불이 보여!\n조금만 더 힘을 모아 줘!',
+    text: '저기 아버지 집 대문이 보여!\n조금만 더 힘을 모아 줘!',
   }),
 });
 
@@ -219,70 +239,6 @@ const SWITCH_OPEN_LINES = Object.freeze({
   }),
 });
 
-const CAROB_LINES = Object.freeze([
-  Object.freeze({
-    eventKey: 's2_carob_1',
-    text: '돼지가 먹는 쥐엄열매라도\n먹어야 달릴 수 있어!',
-    durationMs: 1700,
-  }),
-  Object.freeze({
-    eventKey: 's2_carob_2',
-    text: '떫고 쓰지만 기운이 조금 나!',
-    durationMs: 1700,
-  }),
-  Object.freeze({
-    eventKey: 's2_carob_3',
-    text: '아버지 집엔 먹을 게 많은데\n난 여기서 굶고 있구나…',
-    durationMs: 2000,
-  }),
-]);
-
-const MIRAGE_LINES = Object.freeze({
-  mirage_room: Object.freeze({
-    eventKey: 's3_mirage_room',
-    text: '따뜻했던 내 방 침대다…\n앗, 모래로 사라졌어!',
-    durationMs: 2000,
-  }),
-  mirage_food: Object.freeze({
-    eventKey: 's3_mirage_food',
-    text: '맛있는 집밥 냄새…!\n이것도 사막의 신기루였구나.',
-    durationMs: 2000,
-  }),
-  mirage_smile: Object.freeze({
-    eventKey: 's3_mirage_smile',
-    text: '그리운 가족의 미소…\n환영 말고 진짜 집으로 가자!',
-    durationMs: 2000,
-  }),
-  mirage_house: Object.freeze({
-    eventKey: 's3_mirage_house',
-    text: '아버지 집 외에는\n참된 쉼터가 없구나!',
-    durationMs: 2000,
-  }),
-});
-
-const SHADOW_LINES = Object.freeze([
-  Object.freeze({
-    eventKey: 's4_shadow_1',
-    text: '네가 감히 어떤 얼굴로\n집에 돌아가려 해?',
-    durationMs: 1800,
-  }),
-  Object.freeze({
-    eventKey: 's4_shadow_2',
-    text: '아버지 재산을 다 날린\n부끄러운 죄인 주제에!',
-    durationMs: 1800,
-  }),
-  Object.freeze({
-    eventKey: 's4_shadow_3',
-    text: '분명 문전박대당해\n쫓겨나고 말걸!',
-    durationMs: 1800,
-  }),
-  Object.freeze({
-    eventKey: 's4_shadow_4',
-    text: '그 더러운 진흙 냄새는\n절대 안 지워져!',
-    durationMs: 1800,
-  }),
-]);
-
 const MIRAGE_TYPES = new Set(['mirage_house', 'mirage_room', 'mirage_food', 'mirage_smile']);
 const NON_DIRECTIONAL_PROPS = new Set([
   'wine_table',
@@ -306,7 +262,6 @@ const NON_DIRECTIONAL_PROPS = new Set([
   'rolling_barrel',
   'sand_whirlwind',
   'guilt_echo',
-  'memory_lantern',
 ]);
 const TUMBLE_FACINGS = ['down', 'left', 'up', 'right'];
 
@@ -444,6 +399,7 @@ export class GameSim {
       spriteKey: 'prodigal_rich',
       invuln: 0,
       stunned: false,
+      kneeling: false,
       staggerSec: 0,
       sliding: false,
       hidden: false,
@@ -452,12 +408,20 @@ export class GameSim {
 
     this.slipDir = { x: 0, y: 0 };
     this.wasInSlippery = false;
+    this.screenShakeMs = 0;
+
+    // Objective progress stall tracker (R4)
+    this.noProgressSec = 0;
+    this._lastObjectiveKey = null;
+    this._bestObjectiveDistPx = Infinity;
+    this._bestGoalTiles = Infinity;
 
     this.stats = {
       wealth: 0,
       temptationHits: 0,
       hazardHits: 0,
       activePlayTimeMs: 0,
+      noProgressSec: 0,
     };
 
     // Forced-displacement substep controllers
@@ -468,6 +432,10 @@ export class GameSim {
     // Stage 1 trackers
     this.temptressHitCount = 0;
     this.leechHitCount = 0;
+    this.addictionStacks = 0;
+    this.luxurySpeedBoostSec = 0;
+    this.pendingBillBombs = [];
+    this.triggeredFunnelStations = new Set();
     this.wealthHalfWarned = false;
     this.wealthLowWarned = false;
     this.climaxElapsedSec = 0;
@@ -488,11 +456,14 @@ export class GameSim {
     this.nextWindIndex = 1;
     this.windWarnSent = false;
     this.mirageSlowSec = 0;
+    this.cactusHitTimestamps = [];
 
     // Stage 4 trackers
     this.shadowLineIdx = 0;
     this.guiltKneelSec = 0;
     this.guiltImmuneSec = 0;
+    this.selfCollapseElapsedSec = 0;
+    this.selfCollapseBeat2Sent = false;
     this.encircleElapsedSec = 0;
     this.despairSent = false;
     this.hordeWavesSpawned = { wave2: false, wave3: false };
@@ -590,6 +561,21 @@ export class GameSim {
         variant: p.variant,
         hidden: false,
       };
+      if (p.funnel !== undefined) {
+        ent.funnel = Boolean(p.funnel);
+      }
+      if (p.funnelStation !== undefined) {
+        ent.funnelStation = p.funnelStation;
+      }
+      if (
+        p.type === 'luxury_chest' ||
+        p.type === 'wine_table' ||
+        p.type === 'feast_cart' ||
+        p.type === 'party_dancer' ||
+        p.type === 'temptress'
+      ) {
+        ent.luxuryCooldownSec = 0;
+      }
 
       if (p.type === 'luxury_chest') {
         ent.state = p.state || 'closed';
@@ -682,9 +668,6 @@ export class GameSim {
         ent.state = ent.variant === 'squander' ? 'squander_idle' : 'demand_idle';
         ent.anim = ent.state;
         ent.dissolveTimer = 0;
-      } else if (p.type === 'memory_lantern') {
-        ent.state = p.state || 'unlit';
-        ent.anim = ent.state;
       } else if (p.type === 'crumble_tile') {
         ent.state = p.state || 'intact';
         ent.anim = ent.state;
@@ -767,7 +750,8 @@ export class GameSim {
         ent.y = ent.centerY + Math.sin(ent.orbitPhase) * ent.radius;
         ent.anim = 'walk';
       } else if (ent.behavior === 'leech_chase') {
-        ent.speed = Number(p.speed ?? STAGE_CONFIG.STAGE_1.LEECH_CHASE_SPEED);
+        ent.baseSpeed = Number(p.speed ?? STAGE_CONFIG.STAGE_1.LEECH_CHASE_SPEED);
+        ent.speed = ent.baseSpeed;
         ent.leechCooldownSec = 0;
       } else if (ent.behavior === 'stalk_shadow') {
         ent.speed = Number(p.speed ?? STAGE_CONFIG.STAGE_4.SHADOW_STALK_SPEED);
@@ -912,6 +896,13 @@ export class GameSim {
     this.whirlwindLiftState = null;
     this.slipDir = { x: 0, y: 0 };
     this.wasInSlippery = false;
+    this.screenShakeMs = 0;
+    this.cactusHitTimestamps = [];
+    this.luxurySpeedBoostSec = 0;
+    this.pendingBillBombs = [];
+    this.triggeredFunnelStations = new Set();
+    this.selfCollapseElapsedSec = 0;
+    this.selfCollapseBeat2Sent = false;
     this.hordeList = [];
     this.gracePath = null;
     this.dawnWaveProgress = undefined;
@@ -920,6 +911,7 @@ export class GameSim {
     this.entities = [];
     this.midCheckpointReached = false;
     this.midCheckpoint2Reached = false;
+    resetObjectiveProgressTracker(this);
 
     if (nextStage === 'PROLOGUE') {
       this.phase = 'PLAYING';
@@ -932,6 +924,7 @@ export class GameSim {
         temptationHits: 0,
         hazardHits: this.totalHazardHits,
         activePlayTimeMs: Math.round(this.activePlayTimeMs),
+        noProgressSec: 0,
       };
       if (!initial) this.emitComicState();
       return;
@@ -985,6 +978,7 @@ export class GameSim {
       spriteKey: chapter === 1 ? 'prodigal_rich' : 'prodigal_ragged',
       invuln: 0,
       stunned: false,
+      kneeling: false,
       staggerSec: 0,
       sliding: false,
       hidden: false,
@@ -997,24 +991,30 @@ export class GameSim {
 
     if (chapter === 1) {
       const carryFromStage1_1 = nextStage === 'STAGE_1_2' && previousStage === 'STAGE_1_1';
-      this.stats = {
-        wealth: carryFromStage1_1 ? this.stats.wealth : STAGE_CONFIG.INITIAL_WEALTH,
-        temptationHits: carryFromStage1_1 ? (this.stats.temptationHits || 0) : 0,
-        hazardHits: this.totalHazardHits,
-        activePlayTimeMs: Math.round(this.activePlayTimeMs),
-      };
       if (!carryFromStage1_1) {
         this.temptressHitCount = 0;
         this.leechHitCount = 0;
+        this.addictionStacks = 0;
         this.wealthHalfWarned = false;
         this.wealthLowWarned = false;
       }
+      this.stats = {
+        wealth: carryFromStage1_1 ? this.stats.wealth : STAGE_CONFIG.INITIAL_WEALTH,
+        temptationHits: carryFromStage1_1 ? (this.stats.temptationHits || 0) : 0,
+        addictionStacks: Math.max(0, Math.trunc(this.addictionStacks || 0)),
+        pendingBillBombs: 0,
+        noProgressSec: 0,
+        hazardHits: this.totalHazardHits,
+        activePlayTimeMs: Math.round(this.activePlayTimeMs),
+      };
       this.climaxElapsedSec = 0;
       this.climaxDrainTimer = 0;
     } else if (chapter === 2) {
+      this.addictionStacks = 0;
       this.stats = {
         hunger: STAGE_CONFIG.STAGE_2.INITIAL_HUNGER,
         speedMul: 1.0,
+        noProgressSec: 0,
         hazardHits: this.totalHazardHits,
         activePlayTimeMs: Math.round(this.activePlayTimeMs),
       };
@@ -1025,6 +1025,7 @@ export class GameSim {
       this.pursuerAnchor = { ...this.spawn };
       this.stage2PromptSent = false;
     } else if (chapter === 3) {
+      this.addictionStacks = 0;
       this.rng = createMulberry32(this.windSeed + (nextStage === 'STAGE_3_2' ? 302 : 0));
       this.currentWindIndex = Math.floor(this.rng() * WIND_VECTORS_8.length);
       this.nextWindIndex = this.pickNextWindIndex(this.currentWindIndex);
@@ -1037,14 +1038,18 @@ export class GameSim {
         windWarnDir: null,
         windWarnSec: 0,
         inShelter: false,
+        noProgressSec: 0,
         hazardHits: this.totalHazardHits,
         activePlayTimeMs: Math.round(this.activePlayTimeMs),
       };
     } else if (chapter === 4) {
+      this.addictionStacks = 0;
       this.shadowLineIdx = 0;
       this.guiltKneelSec = 0;
       this.guiltImmuneSec = 0;
       this.pendingRisingEdgeTaps = 0;
+      this.selfCollapseElapsedSec = 0;
+      this.selfCollapseBeat2Sent = false;
       this.encircleElapsedSec = 0;
       this.despairSent = false;
       this.hordeWavesSpawned = { wave2: false, wave3: false };
@@ -1058,6 +1063,10 @@ export class GameSim {
       this.stats = {
         guilt: STAGE_CONFIG.STAGE_4.INITIAL_GUILT,
         speedMul: 1.0,
+        noProgressSec: 0,
+        selfCollapse: false,
+        screenShakeMs: 0,
+        climaxBeat: 0,
         hazardHits: this.totalHazardHits,
         activePlayTimeMs: Math.round(this.activePlayTimeMs),
       };
@@ -1165,6 +1174,7 @@ export class GameSim {
         speaker,
         text,
         durationMs,
+        phase: this.phase,
         ...extra,
       },
     });
@@ -1309,6 +1319,7 @@ export class GameSim {
       visibleEntities.push(item);
     }
 
+    const chapter = getChapterNumber(this.stage);
     const waypoint = this.computeActiveWaypoint();
     const prodigalSnap = {
       x: Math.round(this.prodigal.x * 10) / 10,
@@ -1319,7 +1330,8 @@ export class GameSim {
       anim: this.prodigal.anim,
       spriteKey: this.prodigal.spriteKey,
       invuln: this.prodigal.invuln > 0,
-      stunned: Boolean(this.prodigal.stunned),
+      stunned: Boolean(this.prodigal.stunned || this.prodigal.staggerSec > 0),
+      kneeling: Boolean(this.prodigal.kneeling || this.guiltKneelSec > 0),
       sliding: Boolean(this.prodigal.sliding),
       hidden: Boolean(this.prodigal.hidden),
       tugOfWar: {
@@ -1330,13 +1342,25 @@ export class GameSim {
     if (this.prodigal.z > 0 || this.prodigal.z < 0) {
       prodigalSnap.z = Math.round(this.prodigal.z * 10) / 10;
     }
-    if (this.guiltKneelSec > 0) {
-      prodigalSnap.guiltKneelMs = Math.max(0, Math.round(this.guiltKneelSec * 1000));
+    if (chapter === 4 || this.guiltKneelSec > 0) {
+      prodigalSnap.guiltKneelMs = Math.max(0, Math.round((this.guiltKneelSec || 0) * 1000));
     }
 
+    const shakeMs = Math.max(0, Math.round(this.screenShakeMs || 0));
     this.stats.hazardHits = this.totalHazardHits;
     this.stats.activePlayTimeMs = Math.round(this.activePlayTimeMs);
     this.stats.stageRetries = this.stageRetries;
+    this.stats.noProgressSec = Math.round(Math.max(0, this.noProgressSec || 0) * 100) / 100;
+    if (chapter === 1) {
+      this.stats.addictionStacks = Math.max(0, Math.trunc(this.addictionStacks || 0));
+      this.stats.pendingBillBombs = Array.isArray(this.pendingBillBombs)
+        ? this.pendingBillBombs.length
+        : 0;
+    } else if (chapter === 4) {
+      this.stats.selfCollapse = this.phase === 'SELF_COLLAPSE';
+      this.stats.screenShakeMs = shakeMs;
+      this.stats.climaxBeat = this.climaxBeat;
+    }
 
     const snap = {
       tick: this.tickCount,
@@ -1353,6 +1377,10 @@ export class GameSim {
       stats: { ...this.stats },
       entities: visibleEntities,
     };
+
+    if (shakeMs > 0 || chapter === 4) {
+      snap.screenShakeMs = shakeMs;
+    }
 
     if (this.hordeList.length > 0) {
       const flat = new Array(this.hordeList.length * 4);
@@ -1442,6 +1470,7 @@ export class GameSim {
     if (this.phase === 'STAGE_BRIEFING' && completedPrompt === PROMPT_IDS.STAGE_BRIEFING_CONFIRM) {
       this.activePromptId = null;
       this.phase = 'PLAYING';
+      resetObjectiveProgressTracker(this);
       this.onEvent({ type: 'briefing_completed' });
       this.emitStageOpeningLine();
       return true;
@@ -1882,6 +1911,9 @@ export class GameSim {
     if (this.guiltImmuneSec > 0) {
       this.guiltImmuneSec = Math.max(0, this.guiltImmuneSec - dt);
     }
+    if (this.screenShakeMs > 0) {
+      this.screenShakeMs = Math.max(0, this.screenShakeMs - dt * 1000);
+    }
     if (this.tugFxCooldownSec > 0) this.tugFxCooldownSec = Math.max(0, this.tugFxCooldownSec - dt);
     if (this.tugNarrativeCooldownSec > 0) {
       this.tugNarrativeCooldownSec = Math.max(0, this.tugNarrativeCooldownSec - dt);
@@ -1941,7 +1973,7 @@ export class GameSim {
       this.activePlayTimeMs += dt * 1000;
     }
 
-    // Stage 4 Guilt Kneel (1.5s, reduced -0.18s per rising-edge tap, +1.0s post-kneel immunity)
+    // Stage 4 Guilt Kneel (1.3s, reduced -0.22s per rising-edge tap, +1.4s post-kneel immunity)
     if (this.guiltKneelSec > 0) {
       if (this.pendingRisingEdgeTaps > 0) {
         this.guiltKneelSec -=
@@ -1951,11 +1983,13 @@ export class GameSim {
       this.guiltKneelSec -= dt;
       this.prodigal.vx = 0;
       this.prodigal.vy = 0;
-      this.prodigal.anim = 'idle';
+      this.prodigal.anim = 'kneel';
+      this.prodigal.kneeling = true;
       this.prodigal.stunned = true;
       if (this.guiltKneelSec <= 0) {
         this.guiltKneelSec = 0;
         this.prodigal.stunned = false;
+        this.prodigal.kneeling = false;
         this.stats.guilt = STAGE_CONFIG.STAGE_4.GUILT_POST_KNEEL_RESET;
         this.guiltImmuneSec = STAGE_CONFIG.STAGE_4.GUILT_POST_KNEEL_IMMUNE_SEC;
       }
@@ -1977,11 +2011,19 @@ export class GameSim {
     const chapter = getChapterNumber(this.stage);
     let speedMul = 1.0;
 
-    if (chapter === 2) {
+    if (chapter === 1) {
+      if (this.luxurySpeedBoostSec > 0) {
+        this.luxurySpeedBoostSec = Math.max(0, this.luxurySpeedBoostSec - dt);
+        speedMul = STAGE_CONFIG.STAGE_1.LUXURY_SPEED_MULT;
+      }
+      this.stats.speedMul = Math.round(speedMul * 100) / 100;
+    } else if (chapter === 2) {
+      const mercyStart = STAGE_CONFIG.STAGE_2.MERCY_START_RETRY ?? 2;
+      const mercySteps = Math.max(0, this.stageRetries - mercyStart + 1);
       const effectiveDrain = Math.max(
         1.4,
         STAGE_CONFIG.STAGE_2.HUNGER_DRAIN_PER_SEC -
-          this.stageRetries * (STAGE_CONFIG.STAGE_2.MERCY_DRAIN_STEP || 0)
+          mercySteps * (STAGE_CONFIG.STAGE_2.MERCY_DRAIN_STEP || 0)
       );
       this.stats.hunger = Math.max(0, this.stats.hunger - effectiveDrain * dt);
       speedMul = calculateStage2SpeedMultiplier(this.stats.hunger);
@@ -1992,7 +2034,7 @@ export class GameSim {
         this.emitNarrative(
           's2_hunger_low',
           'PRODIGAL',
-          '배가 많이 고파!\n길 위의 열매를 먹어 줘!',
+          '배가 많이 고파!\n우리 속 열매를 먹어 줘!',
           1800,
           { x: this.prodigal.x, y: this.prodigal.y }
         );
@@ -2247,6 +2289,9 @@ export class GameSim {
     if (resetOccurred) return;
 
     this.stepStageRules(dt);
+    if (this.phase === 'PLAYING') {
+      updateObjectiveProgressTracker(this, dt);
+    }
   }
 
   updateFacingFromInput() {
@@ -2298,10 +2343,11 @@ export class GameSim {
     ) {
       this.midCheckpointReached = true;
       this.activeCheckpoint = { ...this.midCheckpoint };
+      resetObjectiveProgressTracker(this);
       this.emitNarrative(
         'checkpoint_1',
         'PRODIGAL',
-        '첫 번째 이정표 통과!\n발자국을 따라 계속 가자!',
+        '첫 번째 이정표 통과!\n이정표를 따라 계속 가자!',
         1700,
         { x: this.prodigal.x, y: this.prodigal.y }
       );
@@ -2314,6 +2360,7 @@ export class GameSim {
       this.midCheckpointReached = true;
       this.midCheckpoint2Reached = true;
       this.activeCheckpoint = { ...this.midCheckpoint2 };
+      resetObjectiveProgressTracker(this);
       this.emitNarrative(
         'checkpoint_2',
         'PRODIGAL',
@@ -2518,12 +2565,12 @@ export class GameSim {
   stepEntities(dt) {
     const newSpawns = [];
     const chapter = getChapterNumber(this.stage);
-    const litLanterns =
-      chapter === 4
-        ? this.entities.filter((e) => e.type === 'memory_lantern' && e.state === 'lit' && !e.hidden)
-        : [];
 
     for (const ent of this.entities) {
+      if (ent.luxuryCooldownSec > 0) {
+        ent.luxuryCooldownSec = Math.max(0, ent.luxuryCooldownSec - dt);
+      }
+
       // 1) Carob respawn
       if (ent.type === 'carob_pod' && ent.hidden) {
         ent.respawnTimer -= dt;
@@ -2812,6 +2859,15 @@ export class GameSim {
         ent.y = ent.centerY + Math.sin(angle) * ent.radius;
         ent.facing = ent.x >= prevX ? 'right' : 'left';
       } else if (ent.behavior === 'leech_chase') {
+        const stacks = Math.max(0, this.addictionStacks || 0);
+        const baseSpeed = Number.isFinite(ent.baseSpeed)
+          ? ent.baseSpeed
+          : (ent.baseSpeed = Number(ent.speed ?? STAGE_CONFIG.STAGE_1.LEECH_CHASE_SPEED));
+        const aggroRadius =
+          STAGE_CONFIG.STAGE_1.LEECH_AGGRO_RADIUS +
+          stacks * STAGE_CONFIG.STAGE_1.LEECH_AGGRO_PER_STACK;
+        const chaseSpeed = baseSpeed + stacks * STAGE_CONFIG.STAGE_1.LEECH_SPEED_PER_STACK;
+        ent.speed = chaseSpeed;
         if (ent.leechCooldownSec > 0) {
           ent.leechCooldownSec = Math.max(0, ent.leechCooldownSec - dt);
           ent.anim = 'idle';
@@ -2820,8 +2876,8 @@ export class GameSim {
         const dx = this.prodigal.x - ent.x;
         const dy = this.prodigal.y - ent.y;
         const dist = Math.hypot(dx, dy);
-        if (!this.prodigal.hidden && dist > 2 && dist <= STAGE_CONFIG.STAGE_1.LEECH_AGGRO_RADIUS) {
-          const stepPx = ent.speed * dt;
+        if (!this.prodigal.hidden && dist > 2 && dist <= aggroRadius) {
+          const stepPx = chaseSpeed * dt;
           this.moveEntityWithSlide(ent, (dx / dist) * stepPx, (dy / dist) * stepPx);
           ent.facing = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? 'right' : 'left') : (dy >= 0 ? 'down' : 'up');
           ent.anim = 'walk';
@@ -2943,18 +2999,6 @@ export class GameSim {
           }
         }
       }
-
-      // Lit memory_lantern 36px safe aura keeps accuser_shadows out
-      if (ent.type === 'accuser_shadow' && litLanterns.length > 0) {
-        for (const lan of litLanterns) {
-          const dLan = Math.hypot(ent.x - lan.x, ent.y - lan.y);
-          if (dLan < STAGE_CONFIG.STAGE_4.LANTERN_SAFE_AURA_PX) {
-            const away = unitVectorAway(ent.x, ent.y, lan.x, lan.y, 0, 1);
-            const push = STAGE_CONFIG.STAGE_4.LANTERN_SAFE_AURA_PX - dLan + 2;
-            this.moveEntityWithSlide(ent, away.x * push, away.y * push);
-          }
-        }
-      }
     }
 
     for (const trap of newSpawns) {
@@ -3000,6 +3044,7 @@ export class GameSim {
             gate.state = 'open';
             gate.anim = 'open';
           }
+          resetObjectiveProgressTracker(this);
           this.emitFx(FX_EVENTS.SWITCH_OPEN, {
             switchId: ent.id,
             gateId: gate?.id,
@@ -3036,6 +3081,7 @@ export class GameSim {
               gate.timerSec = gate.openSec;
               gate.timerRatio = 100;
               if (wasClosed) {
+                resetObjectiveProgressTracker(this);
                 this.emitFx(FX_EVENTS.TIMED_SWITCH_OPEN, {
                   switchId: ent.id,
                   gateId: gate.id,
@@ -3219,563 +3265,19 @@ export class GameSim {
   }
 
   // -------------------------------------------------------------------------
-  // Chapter 1..4 Specific Rules & Climaxes
+  // Chapter 1..4 Specific Rules & Climaxes (delegated to sim-stage-rules & sim-climax)
   // -------------------------------------------------------------------------
 
-  addStage4Guilt(amount) {
-    this.stats.guilt = Math.min(
-      STAGE_CONFIG.STAGE_4.MAX_GUILT,
-      Math.max(0, (this.stats.guilt || 0) + amount)
-    );
-    this.stats.speedMul =
-      Math.round(calculateStage4GuiltSpeedMultiplier(this.stats.guilt) * 100) / 100;
+  detonatePendingBillBombs(opts) {
+    return detonatePendingBillBombs(this, opts);
+  }
 
-    if (this.stats.guilt >= STAGE_CONFIG.STAGE_4.MAX_GUILT && this.guiltKneelSec <= 0) {
-      this.guiltKneelSec = STAGE_CONFIG.STAGE_4.GUILT_KNEEL_SEC;
-      this.pendingRisingEdgeTaps = 0;
-      this.prodigal.stunned = true;
-      this.prodigal.vx = 0;
-      this.prodigal.vy = 0;
-      this.prodigal.anim = 'idle';
-      this.emitFx(FX_EVENTS.GUILT_OVERWHELM, { x: this.prodigal.x, y: this.prodigal.y });
-      this.emitNarrative(
-        's4_guilt_kneel',
-        'PRODIGAL',
-        '죄책감에 주저앉았어!\n화살표를 연타해 일으켜 줘!',
-        1700,
-        { x: this.prodigal.x, y: this.prodigal.y }
-      );
-    }
+  addStage4Guilt(amount) {
+    return addStage4Guilt(this, amount);
   }
 
   stepStageRules(dt) {
-    const playerBox = getWorldAABB(this.prodigal.x, this.prodigal.y, PLAYER_HITBOX);
-    const chapter = getChapterNumber(this.stage);
-
-    // -----------------------------------------------------------------------
-    // CHAPTER 1 (STAGE_1_1 & STAGE_1_2)
-    // -----------------------------------------------------------------------
-    if (chapter === 1) {
-      const stage1Hazards = new Set([
-        'false_friend',
-        'temptress',
-        'party_dancer',
-        'wine_table',
-        'feast_cart',
-        'luxury_chest',
-        'bouncer_guard',
-      ]);
-
-      for (const ent of this.entities) {
-        if (ent.hidden || !stage1Hazards.has(ent.type)) continue;
-        if (ent.type === 'luxury_chest' && ent.state === 'opened') continue;
-        if (ent.type === 'false_friend' && (ent.leechCooldownSec || 0) > 0) continue;
-        if (ent.type === 'bouncer_guard' && this.prodigal.hidden) continue;
-
-        const entBox = getWorldAABB(ent.x, ent.y, ENTITY_HITBOXES[ent.type]);
-        if (aabbOverlap(playerBox, entBox) && this.prodigal.invuln <= 0) {
-          const drain = calculateStage1DebtDrain(this.stats.temptationHits);
-          this.stats.wealth -= drain;
-          this.stats.temptationHits += 1;
-          this.totalTemptations += 1;
-          if (ent.hitCountedForAlert) {
-            ent.hitCountedForAlert = false;
-          } else {
-            this.totalHazardHits += 1;
-          }
-          this.prodigal.invuln = PHYSICS.IFRAME_SEC;
-
-          if (ent.type === 'bouncer_guard') {
-            const away = unitVectorAway(this.prodigal.x, this.prodigal.y, ent.x, ent.y);
-            this.moveProdigalSubstepped(away.x * 36, away.y * 36);
-            ent.alertedSec = 0;
-            this.emitFx(FX_EVENTS.DEBT_HIT, { amount: drain, wealth: this.stats.wealth, x: ent.x, y: ent.y });
-          } else if (ent.type === 'luxury_chest') {
-            ent.state = 'opened';
-            ent.anim = 'opened';
-            this.emitFx(FX_EVENTS.DEBT_HIT, { amount: drain, wealth: this.stats.wealth, x: ent.x, y: ent.y });
-            this.emitNarrative(
-              's1_chest_trap',
-              'PRODIGAL',
-              '보물상자인 줄 알았는데\n어마어마한 청구서였어!',
-              1800,
-              { x: this.prodigal.x, y: this.prodigal.y }
-            );
-          } else if (ent.type === 'false_friend') {
-            ent.leechCooldownSec = STAGE_CONFIG.STAGE_1.LEECH_COOLDOWN_SEC;
-            this.leechHitCount += 1;
-            const odd = this.leechHitCount % 2 === 1;
-            this.emitFx(FX_EVENTS.COIN_LEECH, { amount: drain, wealth: this.stats.wealth, x: ent.x, y: ent.y });
-            this.emitNarrative(
-              odd ? 's1_leech_1' : 's1_leech_2',
-              'FALSE_FRIEND',
-              odd
-                ? '역시 통 큰 내 친구!\n오늘 술값은 네가 내는 거지?'
-                : '우와, 지갑 두둑한 것 봐!\n오늘 파티 비용도 부탁해~!',
-              1900,
-              { x: ent.x, y: ent.y }
-            );
-          } else if (ent.type === 'wine_table' || ent.type === 'feast_cart') {
-            this.emitFx(FX_EVENTS.DEBT_HIT, { amount: drain, wealth: this.stats.wealth, x: ent.x, y: ent.y });
-            this.emitNarrative(
-              's1_table_hit',
-              'PRODIGAL',
-              '최고급 포도주와 만찬이다!\n잠깐, 계산서가 왜 이래?!',
-              1800,
-              { x: this.prodigal.x, y: this.prodigal.y }
-            );
-          } else {
-            this.temptressHitCount += 1;
-            const odd = this.temptressHitCount % 2 === 1;
-            this.emitFx(FX_EVENTS.DEBT_HIT, { amount: drain, wealth: this.stats.wealth, x: ent.x, y: ent.y });
-            this.emitNarrative(
-              odd ? 's1_temptress_1' : 's1_temptress_2',
-              'TEMPTRESS',
-              odd
-                ? '오늘 밤 주인공은 당신이에요!\n신나게 쓰고 즐겨 봐요!'
-                : '아끼면 뭐 해요?\n지금 마음껏 누려야죠!',
-              1900,
-              { x: ent.x, y: ent.y }
-            );
-          }
-
-          if (!this.wealthHalfWarned && this.stats.wealth <= 50_000_000 && this.stats.wealth > 15_000_000) {
-            this.wealthHalfWarned = true;
-            this.scheduleNarrative(
-              1.1,
-              's1_wealth_half',
-              'PRODIGAL',
-              '지갑이 절반이나 줄었네…\n그래도 아직 괜찮을 거야!',
-              2000,
-              () => ({ x: this.prodigal.x, y: this.prodigal.y })
-            );
-          } else if (!this.wealthLowWarned && this.stats.wealth <= 15_000_000) {
-            this.wealthLowWarned = true;
-            this.scheduleNarrative(
-              1.1,
-              's1_wealth_low',
-              'PRODIGAL',
-              '돈이 바닥나고 있어!\n멈춰야 하는데 발이 안 서!',
-              2000,
-              () => ({ x: this.prodigal.x, y: this.prodigal.y })
-            );
-          }
-          break;
-        }
-      }
-
-      if (this.stage === 'STAGE_1_1') {
-        if (Math.hypot(this.prodigal.x - this.goal.x, this.prodigal.y - this.goal.y) <= this.goal.radius) {
-          this.stagesClearedSet.add('STAGE_1_1');
-          this.enterStage('STAGE_1_2');
-        }
-        return;
-      }
-
-      const throne = this.entities.find((e) => e.type === 'throne');
-      const distThrone = throne
-        ? Math.hypot(this.prodigal.x - throne.x, this.prodigal.y - throne.y)
-        : Infinity;
-      const distGoal = Math.hypot(this.prodigal.x - this.goal.x, this.prodigal.y - this.goal.y);
-
-      if (
-        this.prodigal.y <= 140 &&
-        (distThrone <= STAGE_CONFIG.STAGE_1.CLIMAX_TRIGGER_DIST || distGoal <= 24)
-      ) {
-        this.stagesClearedSet.add('STAGE_1_2');
-        this.startStage1BankruptcyClimax();
-      }
-      return;
-    }
-
-    // -----------------------------------------------------------------------
-    // CHAPTER 2 (STAGE_2_1 & STAGE_2_2)
-    // -----------------------------------------------------------------------
-    if (chapter === 2) {
-      for (const ent of this.entities) {
-        if (ent.hidden) continue;
-        const hb = ENTITY_HITBOXES[ent.type];
-        if (!hb) continue;
-
-        const entBox = getWorldAABB(ent.x, ent.y, hb);
-        const overlaps = aabbOverlap(playerBox, entBox);
-
-        if (ent.type === 'carob_pod' && ent.requireExit) {
-          if (!overlaps) ent.requireExit = false;
-          continue;
-        }
-        if (!overlaps) continue;
-
-        if (ent.type === 'carob_pod' && this.prodigal.z <= 0) {
-          ent.hidden = true;
-          ent.respawnTimer = STAGE_CONFIG.STAGE_2.CAROB_RESPAWN_SEC;
-          this.stats.hunger = Math.min(
-            STAGE_CONFIG.STAGE_2.MAX_HUNGER,
-            this.stats.hunger + STAGE_CONFIG.STAGE_2.CAROB_RESTORE
-          );
-          this.stats.speedMul =
-            Math.round(calculateStage2SpeedMultiplier(this.stats.hunger) * 100) / 100;
-          this.carobsEaten += 1;
-
-          const line = CAROB_LINES[this.carobLineIdx % CAROB_LINES.length];
-          this.carobLineIdx += 1;
-          this.emitFx(FX_EVENTS.CAROB_EAT, { x: ent.x, y: ent.y, hunger: this.stats.hunger });
-          this.emitNarrative(line.eventKey, 'PRODIGAL', line.text, line.durationMs, {
-            x: this.prodigal.x,
-            y: this.prodigal.y,
-          });
-        } else if (ent.type === 'pig' && this.prodigal.z <= 0 && this.prodigal.invuln <= 0 && !this.pigLaunchState) {
-          const dir = unitVectorAway(this.prodigal.x, this.prodigal.y, ent.x, ent.y);
-          this.pigLaunchState = {
-            elapsedSec: 0,
-            durationSec: STAGE_CONFIG.STAGE_2.PIG_LAUNCH_DURATION_SEC,
-            dirX: dir.x,
-            dirY: dir.y,
-            totalDistPx: STAGE_CONFIG.STAGE_2.PIG_LAUNCH_DIST_PX,
-            movedDistPx: 0,
-          };
-          this.stats.hunger = Math.max(
-            0,
-            this.stats.hunger - STAGE_CONFIG.STAGE_2.PIG_LAUNCH_HUNGER_PENALTY
-          );
-          this.stats.speedMul =
-            Math.round(calculateStage2SpeedMultiplier(this.stats.hunger) * 100) / 100;
-          this.prodigal.stunned = true;
-          this.prodigal.sliding = false;
-          this.prodigal.invuln = STAGE_CONFIG.STAGE_2.PIG_LAUNCH_DURATION_SEC + PHYSICS.IFRAME_SEC;
-          this.totalHazardHits += 1;
-
-          // Pause pursuer_creditors for 0.85s so pig launch never combo-chains into unfair catch
-          for (const pc of this.entities) {
-            if (pc.type === 'pursuer_creditor') {
-              pc.pauseSec = STAGE_CONFIG.STAGE_2.PURSUER_PIG_HIT_PAUSE_SEC;
-            }
-          }
-
-          this.emitFx(FX_EVENTS.PIG_LAUNCH, {
-            x: this.prodigal.x,
-            y: this.prodigal.y,
-            dirX: dir.x,
-            dirY: dir.y,
-          });
-          this.emitNarrative(
-            's2_pig_launch',
-            'PRODIGAL',
-            '으악! 돼지한테 받혔어!\n얼른 열매를 먹자!',
-            1600,
-            { x: this.prodigal.x, y: this.prodigal.y }
-          );
-          break;
-        } else if (
-          (ent.type === 'creditor' || ent.type === 'pursuer_creditor') &&
-          !this.prodigal.hidden &&
-          this.prodigal.z <= 0 &&
-          this.prodigal.invuln <= 0
-        ) {
-          if (ent.hitCountedForAlert) {
-            ent.hitCountedForAlert = false;
-          } else {
-            this.totalHazardHits += 1;
-          }
-          ent.alertedSec = 0;
-          this.resetToCheckpoint('caught');
-          return;
-        }
-      }
-
-      if (this.stats.hunger <= 0) {
-        this.starvationTimer += dt;
-        if (this.starvationTimer >= STAGE_CONFIG.STAGE_2.STARVATION_GRACE_SEC) {
-          this.totalHazardHits += 1;
-          this.resetToCheckpoint('starved');
-          return;
-        }
-      } else {
-        this.starvationTimer = 0;
-      }
-
-      if (this.stage === 'STAGE_2_1') {
-        if (Math.hypot(this.prodigal.x - this.goal.x, this.prodigal.y - this.goal.y) <= this.goal.radius) {
-          this.stagesClearedSet.add('STAGE_2_1');
-          this.enterStage('STAGE_2_2');
-        }
-        return;
-      }
-
-      const fatherWave = this.entities.find((e) => e.type === 'father' && !e.hidden);
-      const distFather = fatherWave
-        ? Math.hypot(this.prodigal.x - fatherWave.x, this.prodigal.y - fatherWave.y)
-        : Infinity;
-      const distGoal = Math.hypot(this.prodigal.x - this.goal.x, this.prodigal.y - this.goal.y);
-      const shouldTriggerMirage = fatherWave
-        ? distFather <= STAGE_CONFIG.STAGE_2.MIRAGE_FATHER_TRIGGER_DIST
-        : distGoal <= 18;
-
-      if (shouldTriggerMirage) {
-        this.startStage2MirageClimax();
-      }
-      return;
-    }
-
-    // -----------------------------------------------------------------------
-    // CHAPTER 3 (STAGE_3_1 & STAGE_3_2)
-    // -----------------------------------------------------------------------
-    if (chapter === 3) {
-      // Airborne immunity: while z > 0 (WHIRLWIND_TELEPORT), ignore ALL ground hazards & mirages!
-      if (this.prodigal.z <= 0 && !this.whirlwindLiftState) {
-        for (const ent of this.entities) {
-          if (ent.hidden) continue;
-
-          if (MIRAGE_TYPES.has(ent.type) && ent.state !== 'dissolving') {
-            const dist = Math.hypot(this.prodigal.x - ent.x, this.prodigal.y - ent.y);
-            if (dist <= STAGE_CONFIG.STAGE_3.MIRAGE_DISSOLVE_RADIUS) {
-              ent.state = 'dissolving';
-              ent.anim = 'dissolving';
-              ent.dissolveTimer = 0.65;
-              this.mirageSlowSec = STAGE_CONFIG.STAGE_3.MIRAGE_SLOW_SEC;
-              this.stats.speedMul = STAGE_CONFIG.STAGE_3.MIRAGE_SLOW_FACTOR;
-
-              const mLine = MIRAGE_LINES[ent.type] || MIRAGE_LINES.mirage_house;
-              this.emitFx(FX_EVENTS.MIRAGE_FADE, { id: ent.id, x: ent.x, y: ent.y });
-              this.emitNarrative(mLine.eventKey, 'PRODIGAL', mLine.text, mLine.durationMs, {
-                x: this.prodigal.x,
-                y: this.prodigal.y,
-              });
-            }
-            continue;
-          }
-
-          if (ent.type === 'sand_whirlwind' && ent.state === 'active' && this.prodigal.invuln <= 0) {
-            const entBox = getWorldAABB(ent.x, ent.y, ENTITY_HITBOXES.sand_whirlwind);
-            if (aabbOverlap(playerBox, entBox)) {
-              const dropTarget = this.pickSafeWhirlwindDropZone();
-              const fromX = this.prodigal.x;
-              const fromY = this.prodigal.y;
-              this.whirlwindLiftState = {
-                elapsedSec: 0,
-                durationSec: STAGE_CONFIG.STAGE_3.WHIRLWIND_TELEPORT_SEC,
-                startX: fromX,
-                startY: fromY,
-                targetX: dropTarget.x,
-                targetY: dropTarget.y,
-              };
-              this.prodigal.stunned = true;
-              this.prodigal.sliding = false;
-              this.prodigal.z = 1;
-              this.totalHazardHits += 1;
-
-              this.emitFx(FX_EVENTS.WHIRLWIND_TELEPORT, {
-                id: ent.id,
-                fromX,
-                fromY,
-                toX: dropTarget.x,
-                toY: dropTarget.y,
-              });
-              this.emitNarrative(
-                's3_whirlwind_lift',
-                'PRODIGAL',
-                '으아아악! 모래 회오리에\n휩쓸려 날아갔다!!',
-                2200,
-                { x: fromX, y: fromY }
-              );
-              break;
-            }
-            continue;
-          }
-
-          if ((ent.type === 'cactus' || ent.type === 'dust_devil') && this.prodigal.invuln <= 0) {
-            const entBox = getWorldAABB(ent.x, ent.y, ENTITY_HITBOXES[ent.type]);
-            if (aabbOverlap(playerBox, entBox)) {
-              const dir = unitVectorAway(this.prodigal.x, this.prodigal.y, ent.x, ent.y);
-              const kb = STAGE_CONFIG.STAGE_3.CACTUS_KNOCKBACK_PX;
-              this.moveProdigalSubstepped(dir.x * kb, dir.y * kb);
-              this.prodigal.staggerSec = STAGE_CONFIG.STAGE_3.CACTUS_STAGGER_SEC;
-              this.prodigal.invuln = PHYSICS.IFRAME_SEC;
-              this.totalHazardHits += 1;
-
-              this.emitFx(FX_EVENTS.CACTUS_BOUNCE, { x: ent.x, y: ent.y });
-              this.emitNarrative(
-                's3_cactus_hit',
-                'PRODIGAL',
-                '아야! 가시에 찔렸어!\n길 한가운데로 가자!',
-                1500,
-                { x: this.prodigal.x, y: this.prodigal.y }
-              );
-              break;
-            }
-          }
-        }
-      }
-
-      if (this.prodigal.z > 0 || this.whirlwindLiftState) return;
-
-      if (this.stage === 'STAGE_3_1') {
-        if (Math.hypot(this.prodigal.x - this.goal.x, this.prodigal.y - this.goal.y) <= this.goal.radius) {
-          this.stagesClearedSet.add('STAGE_3_1');
-          this.enterStage('STAGE_3_2');
-        }
-        return;
-      }
-
-      if (
-        Math.hypot(this.prodigal.x - this.goal.x, this.prodigal.y - this.goal.y) <=
-        STAGE_CONFIG.STAGE_3.REPENTANCE_TRIGGER_DIST
-      ) {
-        this.enterStage3RepentancePrompt();
-      }
-      return;
-    }
-
-    // -----------------------------------------------------------------------
-    // CHAPTER 4 (STAGE_4_1 & STAGE_4_2)
-    // -----------------------------------------------------------------------
-    if (chapter === 4) {
-      // 1) memory_lantern purification (-50 guilt & 104px shadow repel)
-      for (const ent of this.entities) {
-        if (ent.hidden || ent.type !== 'memory_lantern' || ent.state !== 'unlit') continue;
-        const lBox = getWorldAABB(ent.x, ent.y, ENTITY_HITBOXES.memory_lantern);
-        if (aabbOverlap(playerBox, lBox)) {
-          ent.state = 'lit';
-          ent.anim = 'lit';
-          this.stats.guilt = Math.max(
-            0,
-            (this.stats.guilt || 0) - STAGE_CONFIG.STAGE_4.LANTERN_CLEANSE_AMOUNT
-          );
-          this.stats.speedMul =
-            Math.round(calculateStage4GuiltSpeedMultiplier(this.stats.guilt) * 100) / 100;
-          if (this.guiltKneelSec > 0) {
-            this.guiltKneelSec = 0;
-            this.prodigal.stunned = false;
-          }
-
-          // Repel nearby accuser_shadows outside 104px radius
-          for (const sh of this.entities) {
-            if (sh.hidden || sh.type !== 'accuser_shadow') continue;
-            const d = Math.hypot(sh.x - ent.x, sh.y - ent.y);
-            if (d < STAGE_CONFIG.STAGE_4.LANTERN_REPEL_RADIUS_PX) {
-              const away = unitVectorAway(sh.x, sh.y, ent.x, ent.y, 0, 1);
-              const push = STAGE_CONFIG.STAGE_4.LANTERN_REPEL_RADIUS_PX - d;
-              this.moveEntityWithSlide(sh, away.x * push, away.y * push);
-              sh.hitCooldownSec = 1.5;
-            }
-          }
-
-          this.emitFx(FX_EVENTS.LANTERN_PURIFY, {
-            id: ent.id,
-            x: ent.x,
-            y: ent.y,
-            guilt: this.stats.guilt,
-          });
-          this.emitNarrative(
-            's4_lantern_lit',
-            'PRODIGAL',
-            '아버지가 켜 두신 사랑의 등불!\n어두운 마음이 환하게 씻겨!',
-            2100,
-            { x: ent.x, y: ent.y }
-          );
-        }
-      }
-
-      // 2) guilt_echo & accuser_shadow hits (guarded by invuln, guiltImmuneSec, & guiltKneelSec)
-      const guiltProtected =
-        this.prodigal.invuln > 0 || this.guiltImmuneSec > 0 || this.guiltKneelSec > 0;
-
-      if (!guiltProtected) {
-        for (const ent of this.entities) {
-          if (ent.hidden) continue;
-
-          if (
-            ent.type === 'guilt_echo' &&
-            ent.state !== 'demand_dissolve' &&
-            ent.state !== 'squander_dissolve'
-          ) {
-            const eBox = getWorldAABB(ent.x, ent.y, ENTITY_HITBOXES.guilt_echo);
-            if (aabbOverlap(playerBox, eBox)) {
-              ent.state = ent.variant === 'squander' ? 'squander_dissolve' : 'demand_dissolve';
-              ent.anim = ent.state;
-              ent.dissolveTimer = 0.65;
-              this.totalHazardHits += 1;
-              this.prodigal.invuln = PHYSICS.IFRAME_SEC;
-              this.addStage4Guilt(STAGE_CONFIG.STAGE_4.GUILT_PER_HIT);
-
-              this.emitFx(FX_EVENTS.GUILT_ECHO_HIT, {
-                id: ent.id,
-                variant: ent.variant,
-                x: ent.x,
-                y: ent.y,
-                guilt: this.stats.guilt,
-              });
-              this.emitNarrative(
-                ent.variant === 'squander' ? 's4_guilt_echo_2' : 's4_guilt_echo_1',
-                'ACCUSER',
-                ent.variant === 'squander'
-                  ? '흥청망청 돈을 뿌리던\n그 밤을 잊었느냐!'
-                  : '유산을 당장 내놓으라던\n네 목소리를 기억하느냐!',
-                2000,
-                { x: ent.x, y: ent.y }
-              );
-              break;
-            }
-          }
-
-          if (ent.type === 'accuser_shadow' && !this.shadowSlideState) {
-            const entBox = getWorldAABB(ent.x, ent.y, ENTITY_HITBOXES.accuser_shadow);
-            if (aabbOverlap(playerBox, entBox)) {
-              this.shadowHits += 1;
-              this.totalHazardHits += 1;
-              const dir = unitVectorAway(this.prodigal.x, this.prodigal.y, ent.x, ent.y, 0, 1);
-              this.shadowSlideState = {
-                elapsedSec: 0,
-                durationSec: STAGE_CONFIG.STAGE_4.SHADOW_SLIDE_SEC,
-                dirX: dir.x,
-                dirY: dir.y,
-                totalDistPx: STAGE_CONFIG.STAGE_4.SHADOW_KNOCKBACK_PX,
-                movedDistPx: 0,
-              };
-              this.stepShadowSlide(Math.min(dt, 1 / 60));
-              this.prodigal.staggerSec = STAGE_CONFIG.STAGE_4.SHADOW_SLIDE_SEC;
-              this.prodigal.invuln = STAGE_CONFIG.STAGE_4.SHADOW_INVULN_SEC;
-              ent.hitCooldownSec = 1.0;
-
-              this.addStage4Guilt(STAGE_CONFIG.STAGE_4.GUILT_PER_HIT);
-
-              const line = SHADOW_LINES[this.shadowLineIdx % SHADOW_LINES.length];
-              this.shadowLineIdx += 1;
-              this.emitFx(FX_EVENTS.SHADOW_HIT, {
-                x: ent.x,
-                y: ent.y,
-                tagIdx: ent.tagIdx,
-                guilt: this.stats.guilt,
-              });
-              this.emitNarrative(line.eventKey, 'ACCUSER', line.text, line.durationMs, {
-                x: ent.x,
-                y: ent.y,
-              });
-              break;
-            }
-          }
-        }
-      }
-
-      if (this.stage === 'STAGE_4_1') {
-        if (Math.hypot(this.prodigal.x - this.goal.x, this.prodigal.y - this.goal.y) <= this.goal.radius) {
-          this.stagesClearedSet.add('STAGE_4_1');
-          this.enterStage('STAGE_4_2');
-        }
-        return;
-      }
-
-      const distGoal = Math.hypot(this.prodigal.x - this.goal.x, this.prodigal.y - this.goal.y);
-      if (
-        this.prodigal.y <= 260 &&
-        Math.abs(this.prodigal.x - this.goal.x) <= 88 &&
-        (distGoal <= 48 ||
-          (this.prodigal.y <= 248 && distGoal <= STAGE_CONFIG.STAGE_4.CLIMAX_TRIGGER_DIST))
-      ) {
-        this.stagesClearedSet.add('STAGE_4_2');
-        this.startStage4Encirclement();
-      }
-    }
+    return stepStageRules(this, dt);
   }
 
   // -------------------------------------------------------------------------
@@ -3785,16 +3287,19 @@ export class GameSim {
   resetToCheckpoint(reason) {
     const chapter = getChapterNumber(this.stage);
     this.stageRetries += 1;
+    resetObjectiveProgressTracker(this);
 
     this.pigLaunchState = null;
     this.shadowSlideState = null;
     this.whirlwindLiftState = null;
+    this.cactusHitTimestamps = [];
     this.prodigal.x = this.activeCheckpoint.x;
     this.prodigal.y = this.activeCheckpoint.y;
     this.prodigal.z = 0;
     this.prodigal.vx = 0;
     this.prodigal.vy = 0;
     this.prodigal.stunned = false;
+    this.prodigal.kneeling = false;
     this.prodigal.staggerSec = 0;
     this.prodigal.sliding = false;
     this.prodigal.hidden = false;
@@ -3832,16 +3337,18 @@ export class GameSim {
       this.breadcrumbs = [];
       this.pursuerAnchor = { ...this.activeCheckpoint };
 
+      const mercyStart = STAGE_CONFIG.STAGE_2.MERCY_START_RETRY ?? 2;
+      const mercySteps = Math.max(0, this.stageRetries - mercyStart + 1);
       const disablePursuer =
         this.stageRetries >= STAGE_CONFIG.STAGE_2.MERCY_DISABLE_PURSUER_RETRIES;
       const mercySpeed = Math.max(
         26,
         STAGE_CONFIG.STAGE_2.PURSUER_SPEED -
-          this.stageRetries * STAGE_CONFIG.STAGE_2.MERCY_PURSUER_SPEED_STEP
+          mercySteps * STAGE_CONFIG.STAGE_2.MERCY_PURSUER_SPEED_STEP
       );
       const mercyDelaySec =
         STAGE_CONFIG.STAGE_2.PURSUER_SPAWN_DELAY_SEC +
-        this.stageRetries * STAGE_CONFIG.STAGE_2.MERCY_PURSUER_DELAY_STEP_SEC;
+        mercySteps * STAGE_CONFIG.STAGE_2.MERCY_PURSUER_DELAY_STEP_SEC;
 
       for (const ent of this.entities) {
         if (ent.type === 'carob_pod') {
@@ -3920,670 +3427,47 @@ export class GameSim {
     }
   }
 
-  // -------------------------------------------------------------------------
-  // Stage 1-2 9.5s 4-Beat Golden Throne Bankruptcy Climax
-  // -------------------------------------------------------------------------
-
   startStage1BankruptcyClimax() {
-    this.delayedNarratives = [];
-    this.phase = 'BANKRUPTCY_CLIMAX';
-    this.climaxBeat = 1;
-    this.climaxElapsedSec = 0;
-    this.climaxDrainTimer = 0;
-    this.prodigal.vx = 0;
-    this.prodigal.vy = 0;
-    this.prodigal.sliding = false;
-    this.prodigal.hidden = false;
-    this.prodigal.anim = 'idle';
-    this.prodigal.facing = 'down';
-
-    const hallCenterX = 384;
-    const hallCenterY = Math.min(134, Math.max(114, this.prodigal.y));
-    const crowdTypes = [
-      'false_friend', 'party_dancer', 'temptress', 'false_friend',
-      'party_dancer', 'temptress', 'false_friend', 'party_dancer',
-    ];
-    crowdTypes.forEach((type, i) => {
-      const angle = (Math.PI * 2 * i) / crowdTypes.length;
-      let sx = hallCenterX + Math.cos(angle) * 38;
-      let sy = hallCenterY + Math.sin(angle) * 20;
-      if (!this.canEntityOccupy(sx, sy, type)) {
-        sx = hallCenterX + Math.cos(angle) * 28;
-        sy = hallCenterY + Math.sin(angle) * 14;
-      }
-      this.entities.push({
-        id: `climax_crowd_${i}`,
-        type,
-        behavior: 'climax_crowd',
-        angle,
-        x: sx,
-        y: sy,
-        targetX: this.prodigal.x + Math.cos(angle) * 24,
-        targetY: hallCenterY + Math.sin(angle) * 16,
-        facing: Math.cos(angle) > 0 ? 'left' : 'right',
-        anim: 'walk',
-        hidden: false,
-      });
-    });
-
-    const rawTeam = String(this.getTeamName() || this.getHostNickname() || '방장').trim();
-    const cheerSubject = withSubjectParticle(rawTeam.slice(0, 10));
-    this.emitNarrative(
-      's1_climax_cheer',
-      'FALSE_FRIEND',
-      `오늘도 ${cheerSubject} 쏜다!!\n끝까지 마시고 부어라!!`,
-      2600,
-      { x: this.prodigal.x, y: this.prodigal.y - 16 }
-    );
+    return startStage1BankruptcyClimax(this);
   }
 
   stepStage1Climax(dt) {
-    const b1End = STAGE_CONFIG.STAGE_1.CLIMAX_BEAT1_CHEER_SEC;
-    const b2End = b1End + STAGE_CONFIG.STAGE_1.CLIMAX_BEAT2_SCATTER_SEC;
-    const b3End = b2End + STAGE_CONFIG.STAGE_1.CLIMAX_BEAT3_SPOTLIGHT_SEC;
-    const b4End = b3End + STAGE_CONFIG.STAGE_1.CLIMAX_BEAT4_DROP_SEC;
-
-    this.climaxElapsedSec += dt;
-    this.prodigal.vx = 0;
-    this.prodigal.vy = 0;
-
-    if (this.climaxElapsedSec < b1End) {
-      this.climaxBeat = 1;
-      for (const ent of this.entities) {
-        if (ent.behavior === 'climax_crowd' && !ent.hidden) {
-          ent.x += (ent.targetX - ent.x) * Math.min(1, 4.5 * dt);
-          ent.y += (ent.targetY - ent.y) * Math.min(1, 4.5 * dt);
-        }
-      }
-
-      this.climaxDrainTimer += dt;
-      if (this.climaxDrainTimer >= 0.28) {
-        this.climaxDrainTimer -= 0.28;
-        const targetDebt = STAGE_CONFIG.STAGE_1.CLIMAX_TARGET_DEBT;
-        const stepDrain = Math.max(14_000_000, Math.round(Math.abs(this.stats.wealth - targetDebt) * 0.36));
-        this.stats.wealth = Math.min(this.stats.wealth - stepDrain, this.stats.wealth);
-        if (this.climaxElapsedSec >= b1End - 0.35 && this.stats.wealth > targetDebt) {
-          this.stats.wealth = targetDebt;
-        }
-        this.stats.temptationHits += 1;
-        this.totalTemptations += 1;
-        this.emitFx(FX_EVENTS.COIN_LEECH, {
-          amount: stepDrain,
-          wealth: this.stats.wealth,
-          x: this.prodigal.x,
-          y: this.prodigal.y - 10,
-        });
-      }
-      return;
-    }
-
-    if (this.climaxElapsedSec < b2End) {
-      if (this.climaxBeat < 2) {
-        this.climaxBeat = 2;
-        this.stats.wealth = Math.min(this.stats.wealth, STAGE_CONFIG.STAGE_1.CLIMAX_TARGET_DEBT);
-        this.emitFx(FX_EVENTS.BANKRUPT, { wealth: this.stats.wealth });
-        this.emitNarrative(
-          's1_climax_betray',
-          'FALSE_FRIEND',
-          '뭐야, 빈털터리잖아?\n돈 없으면 당장 꺼져!',
-          2300,
-          { x: this.prodigal.x, y: this.prodigal.y - 16 }
-        );
-      }
-
-      for (const ent of this.entities) {
-        if (ent.hidden) continue;
-        if (
-          ent.type === 'false_friend' ||
-          ent.type === 'party_dancer' ||
-          ent.type === 'temptress' ||
-          ent.type === 'bouncer_guard'
-        ) {
-          const dir = unitVectorAway(ent.x, ent.y, this.prodigal.x, this.prodigal.y, 1, 0);
-          ent.x += dir.x * 185 * dt;
-          ent.y += dir.y * 185 * dt;
-          ent.facing = Math.abs(dir.x) >= Math.abs(dir.y) ? (dir.x >= 0 ? 'right' : 'left') : (dir.y >= 0 ? 'down' : 'up');
-          ent.anim = 'walk';
-          if (Math.hypot(ent.x - this.prodigal.x, ent.y - this.prodigal.y) > 220) {
-            ent.hidden = true;
-          }
-        }
-      }
-      return;
-    }
-
-    if (this.climaxElapsedSec < b3End) {
-      if (this.climaxBeat < 3) {
-        this.climaxBeat = 3;
-        for (const ent of this.entities) {
-          if (
-            ent.type !== 'throne' &&
-            ent.type !== 'gate_door' &&
-            ent.type !== 'timed_gate' &&
-            ent.type !== 'switch_plate' &&
-            ent.type !== 'timed_switch'
-          ) {
-            ent.hidden = true;
-          }
-        }
-        this.prodigal.spriteKey = 'prodigal_ragged';
-        this.prodigal.facing = 'down';
-        this.prodigal.anim = 'idle';
-        this.emitFx(FX_EVENTS.SPOTLIGHT_ISOLATE, { x: this.prodigal.x, y: this.prodigal.y });
-        this.emitNarrative(
-          's1_climax_alone',
-          'PRODIGAL',
-          '다 날렸는데 큰 흉년마저 왔어…\n아무도 날 도와주지 않는구나.',
-          2500,
-          { x: this.prodigal.x, y: this.prodigal.y }
-        );
-      }
-      return;
-    }
-
-    if (this.climaxElapsedSec < b4End) {
-      if (this.climaxBeat < 4) {
-        this.climaxBeat = 4;
-        this.emitFx(FX_EVENTS.FLOOR_DROP, { x: this.prodigal.x, y: this.prodigal.y });
-        this.emitNarrative(
-          's1_climax_drop',
-          'NARRATOR',
-          '화려했던 거짓 무대가 무너지며\n진흙탕 돼지우리로 떨어집니다…',
-          1600,
-          { x: this.prodigal.x, y: this.prodigal.y }
-        );
-      }
-      const dropProgress = (this.climaxElapsedSec - b3End) / STAGE_CONFIG.STAGE_1.CLIMAX_BEAT4_DROP_SEC;
-      this.prodigal.z = -Math.round(dropProgress * dropProgress * 120 * 10) / 10;
-      this.prodigal.facing = TUMBLE_FACINGS[Math.floor(dropProgress * 10) % 4];
-      return;
-    }
-
-    this.prodigal.z = 0;
-    this.climaxBeat = 0;
-    this.enterStage('STAGE_2_1');
+    return stepStage1Climax(this, dt);
   }
 
-  // -------------------------------------------------------------------------
-  // Stage 2-2 Waving Father + Mirage House Crumble Climax
-  // -------------------------------------------------------------------------
-
   startStage2MirageClimax() {
-    this.phase = 'STAGE2_MIRAGE_CLIMAX';
-    this.phaseTimerSec = STAGE_CONFIG.STAGE_2.MIRAGE_CRUMBLE_LEAD_SEC;
-    this.mirageDissolveStarted = false;
-    this.stage2PromptSent = false;
-    this.pigLaunchState = null;
-    this.prodigal.z = 0;
-    this.prodigal.vx = 0;
-    this.prodigal.vy = 0;
-    this.prodigal.sliding = false;
-    this.prodigal.hidden = false;
-    this.prodigal.stunned = false;
-    this.prodigal.facing = 'up';
-    this.prodigal.anim = 'idle';
-
-    for (const ent of this.entities) {
-      if (ent.type === 'pursuer_creditor' || ent.type === 'pig' || ent.type === 'creditor') {
-        ent.hidden = true;
-      } else if (ent.type === 'mirage_house') {
-        ent.state = 'intact';
-        ent.anim = 'intact';
-      }
-    }
-
-    this.emitNarrative(
-      's2_mirage_joy',
-      'PRODIGAL',
-      '아버지?! 저기 집 앞에서\n손을 흔들고 계셔!!',
-      1800,
-      { x: this.prodigal.x, y: this.prodigal.y }
-    );
+    return startStage2MirageClimax(this);
   }
 
   stepStage2MirageClimax(dt) {
-    this.prodigal.vx = 0;
-    this.prodigal.vy = 0;
-    this.prodigal.anim = 'idle';
-
-    if (!this.stage2PromptSent) {
-      this.phaseTimerSec -= dt;
-      if (!this.mirageDissolveStarted && this.phaseTimerSec <= 1.0) {
-        this.mirageDissolveStarted = true;
-        for (const ent of this.entities) {
-          if (ent.type === 'mirage_house') {
-            ent.state = 'dissolving';
-            ent.anim = 'dissolving';
-          }
-        }
-        this.emitFx(FX_EVENTS.MIRAGE_FADE, { x: 384, y: 88 });
-      }
-      if (this.phaseTimerSec <= 0) {
-        this.stage2PromptSent = true;
-        for (const ent of this.entities) {
-          if (ent.type === 'mirage_house' || ent.type === 'father') {
-            ent.hidden = true;
-          }
-        }
-        this.prodigal.facing = 'down';
-        this.emitFx(FX_EVENTS.MIRAGE_FADE, { x: 384, y: 100 });
-        this.activePromptId = PROMPT_IDS.STAGE2_REPENT;
-        this.confirmedSlots.clear();
-        this.emitStage2RepentPrompt();
-      }
-    }
+    return stepStage2MirageClimax(this, dt);
   }
 
-  // -------------------------------------------------------------------------
-  // Stage 3 Gentle Wind & Repentance Ridge
-  // -------------------------------------------------------------------------
-
   stepStage3Wind(dt) {
-    const period = STAGE_CONFIG.STAGE_3.SANDSTORM_PERIOD_SEC;
-    const warnLead = STAGE_CONFIG.STAGE_3.SANDSTORM_WARN_SEC;
-
-    this.windCycleElapsed += dt;
-    const remaining = period - this.windCycleElapsed;
-
-    if (remaining <= warnLead && remaining > 0) {
-      this.stats.windWarnDir = WIND_VECTORS_8[this.nextWindIndex].id;
-      this.stats.windWarnSec = Math.round(remaining * 10) / 10;
-      if (!this.windWarnSent) {
-        this.windWarnSent = true;
-        this.emitNarrative(
-          's3_wind_warn',
-          'PRODIGAL',
-          '바람 방향이 바뀐다!\n가시벽에 안 닿게 잡아 줘!',
-          1200,
-          { x: this.prodigal.x, y: this.prodigal.y }
-        );
-      }
-    } else if (this.windCycleElapsed >= period) {
-      this.windCycleElapsed -= period;
-      this.currentWindIndex = this.nextWindIndex;
-      this.nextWindIndex = this.pickNextWindIndex(this.currentWindIndex);
-      this.windWarnSent = false;
-      this.stats.windDir = WIND_VECTORS_8[this.currentWindIndex].id;
-      this.stats.windWarnDir = null;
-      this.stats.windWarnSec = 0;
-    } else {
-      this.stats.windWarnDir = null;
-      this.stats.windWarnSec = 0;
-    }
+    return stepStage3Wind(this, dt);
   }
 
   enterStage3RepentancePrompt() {
-    this.phase = 'REPENTANCE_PROMPT';
-    this.prodigal.vx = 0;
-    this.prodigal.vy = 0;
-    this.prodigal.anim = 'idle';
-    this.prodigal.facing = 'up';
-    this.stats.windWarnDir = null;
-    this.stats.windWarnSec = 0;
-    this.activePromptId = PROMPT_IDS.STAGE3_REPENT;
-    this.confirmedSlots.clear();
-    this.emitStage3RepentPrompt();
+    return enterStage3RepentancePrompt(this);
   }
 
-  // -------------------------------------------------------------------------
-  // Stage 4-2 3-Act Redemption Climax (96 hordeShadows -> GRACE_PATH_CLEAVE -> DAWN_EMBRACE)
-  // -------------------------------------------------------------------------
-
   spawnHordeBatch(startIdx, count, startRadiusX, startRadiusY, targetRadiusX, targetRadiusY) {
-    const cx = this.prodigal.x;
-    const cy = this.prodigal.y;
-    for (let i = 0; i < count; i += 1) {
-      const globalIdx = startIdx + i;
-      const ringLayer = i % 3;
-      const angle = (Math.PI * 2 * i) / count + startIdx * 0.19 + ringLayer * 0.08;
-      const rx = targetRadiusX + ringLayer * 14;
-      const ry = targetRadiusY + ringLayer * 12;
-      const tx = Math.max(232, Math.min(536, cx + Math.cos(angle) * rx));
-      const ty = Math.max(118, Math.min(358, cy + Math.sin(angle) * ry));
-      this.hordeList.push({
-        id: globalIdx,
-        x: cx + Math.cos(angle) * startRadiusX,
-        y: cy + Math.sin(angle) * startRadiusY,
-        targetX: tx,
-        targetY: ty,
-        jitterSeed: globalIdx * 1.37,
-        tagIdx: globalIdx % SHADOW_GUILT_TAGS.length,
-        stateCode: 0,
-      });
-    }
+    return spawnHordeBatch(this, startIdx, count, startRadiusX, startRadiusY, targetRadiusX, targetRadiusY);
+  }
+
+  startStage4SelfCollapse() {
+    return startStage4SelfCollapse(this);
   }
 
   startStage4Encirclement() {
-    this.shadowSlideState = null;
-    this.guiltKneelSec = 0;
-    this.phase = 'ENCIRCLEMENT_STUN';
-    this.encircleElapsedSec = 0;
-    this.despairSent = false;
-    this.hordeWavesSpawned = { wave2: false, wave3: false };
-    this.hordeList = [];
-    this.gracePath = null;
-    this.dawnWaveProgress = undefined;
-    this.prodigal.stunned = true;
-    this.prodigal.vx = 0;
-    this.prodigal.vy = 0;
-    this.prodigal.anim = 'idle';
-    this.prodigal.facing = 'down';
-    this.stats.guilt = STAGE_CONFIG.STAGE_4.MAX_GUILT;
-
-    // Hide off-screen corridor props/hazards during courtyard climax so all 96 climax shadows
-    // travel compactly (< 2.0 KB total frame) alongside father & banquet_table!
-    for (const ent of this.entities) {
-      if (ent.type !== 'father' && ent.type !== 'banquet_table') {
-        ent.hidden = true;
-      }
-    }
-
-    const totalHorde = STAGE_CONFIG.STAGE_4.CLIMAX_HORDE_TOTAL; // 96
-    const wave1 = Math.floor(totalHorde / 3); // 32
-    this.spawnHordeBatch(0, wave1, 96, 82, 24, 20);
-
-    this.emitNarrative(
-      's4_horde_swarm',
-      'ACCUSER',
-      '사방이 다 네 죄악이다!\n절대 저 대문은 못 넘어!',
-      3000,
-      { x: this.prodigal.x, y: this.prodigal.y - 24 }
-    );
+    return startStage4Encirclement(this);
   }
 
   getOrSpawnFatherEntity() {
-    let father = this.entities.find((e) => e.type === 'father' && !e.hidden);
-    if (!father) {
-      father = {
-        id: 'father_waiting',
-        type: 'father',
-        behavior: 'static',
-        x: 384,
-        y: 122,
-        facing: 'down',
-        anim: 'idle',
-        hidden: false,
-      };
-      this.entities.push(father);
-    }
-    return father;
+    return getOrSpawnFatherEntity(this);
   }
 
   stepStage4Climax(dt) {
-    const totalHorde = STAGE_CONFIG.STAGE_4.CLIMAX_HORDE_TOTAL; // 96
-    const wave1 = Math.floor(totalHorde / 3); // 32
-    const wave2 = Math.floor((totalHorde - wave1) / 2); // 32
-    const wave3 = totalHorde - wave1 - wave2; // 32
-
-    // 1. ENCIRCLEMENT_STUN: 3.2s 96-shadow blackout build + 2.6s despair hold (5.8s total)
-    if (this.phase === 'ENCIRCLEMENT_STUN') {
-      const swarmSec = STAGE_CONFIG.STAGE_4.HORDE_SWARM_BUILD_SEC;
-      const totalStunSec = swarmSec + STAGE_CONFIG.STAGE_4.DESPAIR_HOLD_SEC;
-      this.encircleElapsedSec += dt;
-
-      if (!this.hordeWavesSpawned.wave2 && this.encircleElapsedSec >= 0.85) {
-        this.hordeWavesSpawned.wave2 = true;
-        this.spawnHordeBatch(wave1, wave2, 138, 114, 58, 48);
-      }
-      if (!this.hordeWavesSpawned.wave3 && this.encircleElapsedSec >= 1.70) {
-        this.hordeWavesSpawned.wave3 = true;
-        this.spawnHordeBatch(wave1 + wave2, wave3, 174, 144, 98, 82);
-      }
-
-      for (const hs of this.hordeList) {
-        const jx = Math.sin(this.elapsedSec * 9 + hs.jitterSeed) * 1.6;
-        const jy = Math.cos(this.elapsedSec * 8 + hs.jitterSeed) * 1.4;
-        hs.x += (hs.targetX + jx - hs.x) * Math.min(1, 5.2 * dt);
-        hs.y += (hs.targetY + jy - hs.y) * Math.min(1, 5.2 * dt);
-      }
-
-      if (!this.despairSent && this.encircleElapsedSec >= swarmSec) {
-        this.despairSent = true;
-        this.emitNarrative(
-          's4_despair_hold',
-          'PRODIGAL',
-          '맞아… 내 힘으로는\n도저히 들어갈 수 없어…',
-          2600,
-          { x: this.prodigal.x, y: this.prodigal.y }
-        );
-      }
-
-      if (this.encircleElapsedSec >= totalStunSec) {
-        this.phase = 'FATHER_RESCUE';
-        this.fatherRescueElapsedSec = 0;
-        this.fatherImpactSent = false;
-        this.dawnEmbraceSent = false;
-        this.dawnWaveProgress = undefined;
-        this.shockwaves = [];
-
-        const father = this.getOrSpawnFatherEntity();
-        this.fatherSprintOrigin = { x: father.x, y: father.y };
-        father.facing = 'down';
-        father.anim = 'walk';
-
-        this.gracePath = {
-          topX: Math.round(father.x),
-          topY: Math.round(father.y),
-          bottomX: Math.round(this.prodigal.x),
-          bottomY: Math.round(father.y + 8),
-          width: STAGE_CONFIG.STAGE_4.GRACE_PATH_WIDTH_PX,
-          progress: 0.05,
-        };
-
-        this.emitFx(FX_EVENTS.GATE_LIGHT_BURST, { x: father.x, y: father.y });
-        this.emitFx(FX_EVENTS.GRACE_PATH_CLEAVE, {
-          topX: father.x,
-          topY: father.y,
-          bottomX: this.prodigal.x,
-          bottomY: this.prodigal.y + 8,
-          width: STAGE_CONFIG.STAGE_4.GRACE_PATH_WIDTH_PX,
-        });
-        this.emitNarrative(
-          's4_father_sprint',
-          'FATHER',
-          '내 아들아! 사랑하는 내 아들아!\n멀리서도 내가 너를 알아보았단다!',
-          3000,
-          { x: father.x, y: father.y }
-        );
-      }
-      return;
-    }
-
-    // 2. FATHER_RESCUE: 3.0s GRACE_PATH_CLEAVE + barefoot sprint -> 0.4s freeze -> 3.7s DAWN_EMBRACE
-    if (this.phase === 'FATHER_RESCUE') {
-      const sprintSec = STAGE_CONFIG.STAGE_4.FATHER_SPRINT_SEC;
-      const freezeEnd = sprintSec + STAGE_CONFIG.STAGE_4.IMPACT_FREEZE_SEC;
-      const totalRescueSec = freezeEnd + STAGE_CONFIG.STAGE_4.DAWN_EMBRACE_SEC;
-
-      this.fatherRescueElapsedSec += dt;
-      const father = this.getOrSpawnFatherEntity();
-      const embraceX = this.prodigal.x - 12;
-      const embraceY = this.prodigal.y - 1;
-      const pathWidth = STAGE_CONFIG.STAGE_4.GRACE_PATH_WIDTH_PX;
-      const halfClear = pathWidth * 0.5 + 8;
-
-      if (this.fatherRescueElapsedSec < sprintSec) {
-        const u = Math.min(1, this.fatherRescueElapsedSec / sprintSec);
-        const cleaveU = Math.min(1, this.fatherRescueElapsedSec / 0.65);
-        const beamBottomY =
-          this.fatherSprintOrigin.y + (this.prodigal.y + 8 - this.fatherSprintOrigin.y) * cleaveU;
-
-        this.gracePath = {
-          topX: Math.round(this.fatherSprintOrigin.x),
-          topY: Math.round(this.fatherSprintOrigin.y),
-          bottomX: Math.round(this.prodigal.x),
-          bottomY: Math.round(beamBottomY),
-          width: pathWidth,
-          progress: Math.round(cleaveU * 100) / 100,
-        };
-
-        father.x = this.fatherSprintOrigin.x + (embraceX - this.fatherSprintOrigin.x) * u;
-        father.y = this.fatherSprintOrigin.y + (embraceY - this.fatherSprintOrigin.y) * u;
-        const dx = embraceX - this.fatherSprintOrigin.x;
-        const dy = embraceY - this.fatherSprintOrigin.y;
-        father.facing = Math.abs(dy) >= Math.abs(dx) ? (dy >= 0 ? 'down' : 'up') : (dx >= 0 ? 'right' : 'left');
-        father.anim = 'walk';
-
-        // Part the 96 shadows cleanly left & right outside the 56px vertical Golden Path!
-        const centerPathX = (this.fatherSprintOrigin.x + this.prodigal.x) * 0.5;
-        for (const hs of this.hordeList) {
-          if (hs.y <= beamBottomY + 14 && Math.abs(hs.x - centerPathX) < halfClear) {
-            const side = hs.x < centerPathX || (hs.x === centerPathX && hs.id % 2 === 0) ? -1 : 1;
-            const targetPartX = centerPathX + side * (halfClear + (hs.id % 18));
-            hs.x += (targetPartX - hs.x) * Math.min(1, 11 * dt);
-            hs.targetX = targetPartX;
-            hs.stateCode = 1;
-          }
-        }
-        return;
-      }
-
-      // Embrace contact at t = 3.0s
-      father.x = embraceX;
-      father.y = embraceY;
-      father.facing = 'right';
-      father.anim = 'idle';
-      this.prodigal.facing = 'left';
-      this.prodigal.anim = 'idle';
-      this.stats.guilt = 0;
-
-      if (!this.fatherImpactSent) {
-        this.fatherImpactSent = true;
-        this.emitFx(FX_EVENTS.FATHER_RESCUE, { x: this.prodigal.x, y: this.prodigal.y });
-        this.emitNarrative(
-          's4_dawn_embrace',
-          'NARRATOR',
-          '아버지의 붉은 겉옷이 아들을 안자\n새벽빛이 모든 어둠을 녹입니다!',
-          3700,
-          { x: this.prodigal.x, y: this.prodigal.y - 12 }
-        );
-      }
-
-      if (this.fatherRescueElapsedSec < freezeEnd) {
-        this.dawnWaveProgress = 0;
-        return;
-      }
-
-      // 3.7s Bottom-to-Top Sunrise Wave (DAWN_EMBRACE) sublimating all remaining shadows
-      const dawnElapsed = this.fatherRescueElapsedSec - freezeEnd;
-      const dawnProgress = Math.max(
-        0,
-        Math.min(1, dawnElapsed / STAGE_CONFIG.STAGE_4.DAWN_EMBRACE_SEC)
-      );
-      this.dawnWaveProgress = dawnProgress;
-
-      if (!this.dawnEmbraceSent) {
-        this.dawnEmbraceSent = true;
-        this.emitFx(FX_EVENTS.DAWN_EMBRACE, { x: this.prodigal.x, y: this.prodigal.y });
-      }
-
-      const sweepStartY = this.prodigal.y + 150;
-      const sweepEndY = Math.min(80, this.prodigal.y - 180);
-      const waveWorldY = sweepStartY + (sweepEndY - sweepStartY) * dawnProgress;
-
-      for (let i = this.hordeList.length - 1; i >= 0; i -= 1) {
-        const hs = this.hordeList[i];
-        if (hs.y >= waveWorldY + 14) {
-          this.hordeList.splice(i, 1);
-        } else if (hs.y >= waveWorldY - 12) {
-          hs.stateCode = 2;
-        }
-      }
-
-      if (this.fatherRescueElapsedSec >= totalRescueSec) {
-        this.hordeList = [];
-        this.gracePath = null;
-        this.dawnWaveProgress = 1;
-        this.prodigal.stunned = false;
-        this.phase = 'RESTORATION_CUTSCENE';
-        this.phaseTimerSec = STAGE_CONFIG.STAGE_4.RESTORATION_OUTRO_SEC;
-        this.restoreStepFlags = { confess: false, robe: false, feast: false };
-      }
-      return;
-    }
-
-    // 3. RESTORATION_CUTSCENE (4.0s x 3 lines = 12.0s) -> EPILOGUE
-    if (this.phase === 'RESTORATION_CUTSCENE') {
-      this.phaseTimerSec -= dt;
-      const lineSec = STAGE_CONFIG.STAGE_4.RESTORATION_LINE_SEC;
-      const total = STAGE_CONFIG.STAGE_4.RESTORATION_OUTRO_SEC;
-      const elapsed = total - this.phaseTimerSec;
-      const father = this.getOrSpawnFatherEntity();
-
-      if (!this.restoreStepFlags.confess) {
-        this.restoreStepFlags.confess = true;
-        this.dawnWaveProgress = undefined;
-        this.emitNarrative(
-          's4_son_confess',
-          'PRODIGAL',
-          '아버지… 제가 죄를 지어\n더는 아들이라 불릴 자격이 없습니다…',
-          4000,
-          { x: this.prodigal.x, y: this.prodigal.y }
-        );
-      }
-
-      if (!this.restoreStepFlags.robe && elapsed >= lineSec) {
-        this.restoreStepFlags.robe = true;
-        this.prodigal.spriteKey = 'prodigal_restored';
-        this.prodigal.facing = 'down';
-        father.x = this.prodigal.x - 14;
-        father.y = this.prodigal.y - 1;
-        father.facing = 'right';
-        father.anim = 'idle';
-        this.emitFx(FX_EVENTS.RESTORE_ROBE, { x: this.prodigal.x, y: this.prodigal.y });
-        this.emitNarrative(
-          's4_restore_robe',
-          'FATHER',
-          '그만하거라! 제일 좋은 옷을 입히고\n손에 가락지를, 발에 신을 신기라!',
-          4000,
-          { x: father.x, y: father.y }
-        );
-      }
-
-      if (elapsed >= lineSec * 2) {
-        if (!this.restoreStepFlags.feast) {
-          this.restoreStepFlags.feast = true;
-          this.emitNarrative(
-            's4_restore_feast',
-            'FATHER',
-            '이 내 아들은 죽었다가 살아났고\n내가 잃었다가 다시 얻었노라!',
-            4000,
-            { x: father.x, y: father.y }
-          );
-        }
-
-        const banquet = this.entities.find((e) => e.type === 'banquet_table');
-        const targetCenterX = banquet ? banquet.x : 384;
-        const targetSonX = targetCenterX + 8;
-        const targetSonY = (banquet ? banquet.y : 68) + 22;
-
-        const dxGate = targetSonX - this.prodigal.x;
-        if (Math.abs(dxGate) > 1.2) {
-          const stepX = Math.sign(dxGate) * Math.min(Math.abs(dxGate), 64 * dt);
-          this.prodigal.x += stepX;
-        } else {
-          this.prodigal.x = targetSonX;
-        }
-        father.x = this.prodigal.x - 16;
-
-        if (this.prodigal.y > targetSonY) {
-          this.prodigal.y = Math.max(targetSonY, this.prodigal.y - 54 * dt);
-          father.y = this.prodigal.y;
-          this.prodigal.facing = 'up';
-          this.prodigal.anim = 'walk';
-          father.facing = 'up';
-          father.anim = 'walk';
-        } else {
-          this.prodigal.facing = 'down';
-          this.prodigal.anim = 'idle';
-          father.facing = 'down';
-          father.anim = 'idle';
-        }
-      }
-
-      if (this.phaseTimerSec <= 0) {
-        this.enterStage('EPILOGUE');
-      }
-    }
+    return stepStage4Climax(this, dt);
   }
 }

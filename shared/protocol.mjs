@@ -465,7 +465,13 @@ export function validateServerMessage(msg) {
       if (!Number.isInteger(msg.tick)) return { ok: false, error: 'Invalid tick' };
       if (!isCanonicalStage(msg.stage)) return { ok: false, error: 'Invalid stage' };
       if (!SIM_PHASES.includes(msg.phase)) return { ok: false, error: 'Invalid phase' };
-      if (!msg.prodigal || typeof msg.prodigal.x !== 'number' || typeof msg.prodigal.y !== 'number') {
+      if (
+        !msg.prodigal ||
+        typeof msg.prodigal.x !== 'number' ||
+        !Number.isFinite(msg.prodigal.x) ||
+        typeof msg.prodigal.y !== 'number' ||
+        !Number.isFinite(msg.prodigal.y)
+      ) {
         return { ok: false, error: 'Invalid prodigal state' };
       }
       if (msg.prodigal.z !== undefined && (typeof msg.prodigal.z !== 'number' || !Number.isFinite(msg.prodigal.z))) {
@@ -476,6 +482,17 @@ export function validateServerMessage(msg) {
       }
       if (msg.prodigal.sliding !== undefined && typeof msg.prodigal.sliding !== 'boolean') {
         return { ok: false, error: 'Invalid prodigal.sliding' };
+      }
+      if (msg.prodigal.kneeling !== undefined && typeof msg.prodigal.kneeling !== 'boolean') {
+        return { ok: false, error: 'Invalid prodigal.kneeling' };
+      }
+      if (
+        msg.prodigal.guiltKneelMs !== undefined &&
+        (typeof msg.prodigal.guiltKneelMs !== 'number' ||
+          !Number.isFinite(msg.prodigal.guiltKneelMs) ||
+          msg.prodigal.guiltKneelMs < 0)
+      ) {
+        return { ok: false, error: 'Invalid prodigal.guiltKneelMs' };
       }
       if (
         !msg.prodigal.tugOfWar ||
@@ -510,7 +527,13 @@ export function validateServerMessage(msg) {
           return { ok: false, error: 'hordeShadows must be a stride-4 integer array' };
         }
         for (let i = 0; i < msg.hordeShadows.length; i += 4) {
+          const hx = msg.hordeShadows[i];
+          const hy = msg.hordeShadows[i + 1];
           const tagIdx = msg.hordeShadows[i + 2];
+          const stateCode = msg.hordeShadows[i + 3];
+          if (!Number.isInteger(hx) || !Number.isInteger(hy) || !Number.isInteger(stateCode)) {
+            return { ok: false, error: 'hordeShadows coordinates and stateCode must be integers' };
+          }
           if (!Number.isInteger(tagIdx) || tagIdx < 0 || tagIdx >= SHADOW_GUILT_TAGS.length) {
             return { ok: false, error: `Invalid hordeShadows tagIdx: ${tagIdx}` };
           }
@@ -519,21 +542,76 @@ export function validateServerMessage(msg) {
       if (msg.gracePath !== undefined && msg.gracePath !== null) {
         if (
           typeof msg.gracePath !== 'object' ||
+          Array.isArray(msg.gracePath) ||
           typeof msg.gracePath.topX !== 'number' ||
+          !Number.isFinite(msg.gracePath.topX) ||
           typeof msg.gracePath.bottomY !== 'number' ||
-          typeof msg.gracePath.width !== 'number'
+          !Number.isFinite(msg.gracePath.bottomY) ||
+          typeof msg.gracePath.width !== 'number' ||
+          !Number.isFinite(msg.gracePath.width)
         ) {
           return { ok: false, error: 'Invalid gracePath object' };
         }
       }
       if (
         msg.dawnWaveProgress !== undefined &&
-        (typeof msg.dawnWaveProgress !== 'number' || msg.dawnWaveProgress < 0 || msg.dawnWaveProgress > 1)
+        (typeof msg.dawnWaveProgress !== 'number' ||
+          !Number.isFinite(msg.dawnWaveProgress) ||
+          msg.dawnWaveProgress < 0 ||
+          msg.dawnWaveProgress > 1)
       ) {
         return { ok: false, error: 'Invalid dawnWaveProgress' };
       }
       if (msg.climaxBeat !== undefined && ![0, 1, 2, 3, 4].includes(msg.climaxBeat)) {
         return { ok: false, error: `Invalid climaxBeat: ${msg.climaxBeat}` };
+      }
+      if (
+        msg.screenShakeMs !== undefined &&
+        (typeof msg.screenShakeMs !== 'number' || !Number.isFinite(msg.screenShakeMs) || msg.screenShakeMs < 0)
+      ) {
+        return { ok: false, error: 'Invalid screenShakeMs' };
+      }
+      if (msg.stats !== undefined) {
+        if (!msg.stats || typeof msg.stats !== 'object' || Array.isArray(msg.stats)) {
+          return { ok: false, error: 'Invalid stats object' };
+        }
+        if (
+          msg.stats.noProgressSec !== undefined &&
+          (typeof msg.stats.noProgressSec !== 'number' ||
+            !Number.isFinite(msg.stats.noProgressSec) ||
+            msg.stats.noProgressSec < 0)
+        ) {
+          return { ok: false, error: 'Invalid stats.noProgressSec' };
+        }
+        if (
+          msg.stats.addictionStacks !== undefined &&
+          (!Number.isInteger(msg.stats.addictionStacks) || msg.stats.addictionStacks < 0)
+        ) {
+          return { ok: false, error: 'Invalid stats.addictionStacks' };
+        }
+        if (
+          msg.stats.pendingBillBombs !== undefined &&
+          (!Number.isInteger(msg.stats.pendingBillBombs) || msg.stats.pendingBillBombs < 0)
+        ) {
+          return { ok: false, error: 'Invalid stats.pendingBillBombs' };
+        }
+        if (msg.stats.selfCollapse !== undefined && typeof msg.stats.selfCollapse !== 'boolean') {
+          return { ok: false, error: 'Invalid stats.selfCollapse' };
+        }
+        if (
+          msg.stats.screenShakeMs !== undefined &&
+          (typeof msg.stats.screenShakeMs !== 'number' ||
+            !Number.isFinite(msg.stats.screenShakeMs) ||
+            msg.stats.screenShakeMs < 0)
+        ) {
+          return { ok: false, error: 'Invalid stats.screenShakeMs' };
+        }
+        if (
+          msg.stats.climaxBeat !== undefined &&
+          ![0, 1, 2, 3, 4].includes(msg.stats.climaxBeat)
+        ) {
+          return { ok: false, error: `Invalid stats.climaxBeat: ${msg.stats.climaxBeat}` };
+        }
       }
       for (const dir of DIRS) {
         if (typeof msg.activeDirs?.[dir] !== 'boolean') {
@@ -567,10 +645,13 @@ export function validateServerMessage(msg) {
       } else if (!VALID_PROMPT_IDS.includes(msg.promptId)) {
         return { ok: false, error: `Invalid promptId: ${msg.promptId}` };
       }
-      if (msg.showcaseTimerMs !== undefined && typeof msg.showcaseTimerMs !== 'number') {
+      if (
+        msg.showcaseTimerMs !== undefined &&
+        (typeof msg.showcaseTimerMs !== 'number' || !Number.isFinite(msg.showcaseTimerMs))
+      ) {
         return { ok: false, error: 'Invalid showcaseTimerMs' };
       }
-      if (msg.wealth !== undefined && typeof msg.wealth !== 'number') {
+      if (msg.wealth !== undefined && (typeof msg.wealth !== 'number' || !Number.isFinite(msg.wealth))) {
         return { ok: false, error: 'Invalid wealth' };
       }
       if (!Array.isArray(msg.confirmedSlots)) return { ok: false, error: 'Invalid confirmedSlots' };
@@ -602,7 +683,12 @@ export function validateServerMessage(msg) {
       return { ok: true };
 
     case S2C_TYPES.PONG:
-      if (typeof msg.clientTs !== 'number' || typeof msg.serverTs !== 'number') {
+      if (
+        typeof msg.clientTs !== 'number' ||
+        !Number.isFinite(msg.clientTs) ||
+        typeof msg.serverTs !== 'number' ||
+        !Number.isFinite(msg.serverTs)
+      ) {
         return { ok: false, error: 'Invalid pong timestamps' };
       }
       return { ok: true };

@@ -1,16 +1,16 @@
 // scripts/capture-screenshots.mjs
-// Phase V3-5 Canonical Milestone Screenshot Generator
-// Captures 16 canonical v3.0 screenshots across Phone (390x844 & 360x660), iPad Portrait (768x1024),
+// v4.1 Canonical Milestone Screenshot Generator
+// Captures 16 canonical v4.1 screenshots across Phone (390x844 & 360x660), iPad Portrait (768x1024),
 // iPad Landscape (1024x768), and Projector Dashboard (1280x800 /?dashboard=1) into docs/screenshots/
 // AND optional CLI target directory, using an isolated temporary leaderboard file while asserting
-// 0 console/page/HTTP errors and 0px layout overflow across every scene.
+// 0 console/page/HTTP errors and 0px document & widget overflow across every scene.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
-import { ARCADE_STAGES, computeStageRoleSchedule } from '../shared/constants.mjs';
+import { ARCADE_STAGES, STAGE_CONFIG, computeStageRoleSchedule } from '../shared/constants.mjs';
 import { createGameServer } from '../server/index.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,7 +18,30 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DOCS_SCREENSHOTS_DIR = path.join(ROOT_DIR, 'docs', 'screenshots');
 
-const CHROME_PATH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const BROWSER_CANDIDATES = [
+  process.env.PLAYWRIGHT_CHROME_PATH,
+  process.env.PLAYWRIGHT_EXECUTABLE_PATH,
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+].filter(Boolean);
+
+async function launchChromiumBrowser() {
+  for (const executablePath of BROWSER_CANDIDATES) {
+    if (fs.existsSync(executablePath)) {
+      return chromium.launch({ executablePath, headless: true });
+    }
+  }
+  for (const channel of ['chrome', 'msedge']) {
+    try {
+      return await chromium.launch({ channel, headless: true });
+    } catch {
+      // Try next browser channel
+    }
+  }
+  return chromium.launch({ headless: true });
+}
 
 const VIEWPORTS = Object.freeze({
   MOBILE_390: {
@@ -57,7 +80,7 @@ const extraOutDir = process.argv[2] ? path.resolve(process.argv[2]) : null;
 fs.mkdirSync(DOCS_SCREENSHOTS_DIR, { recursive: true });
 if (extraOutDir) fs.mkdirSync(extraOutDir, { recursive: true });
 
-// Clean previous PNGs in docs/screenshots/ so only canonical v3.0 milestones remain
+// Clean previous PNGs in docs/screenshots/ so only canonical v4.1 milestones remain
 for (const oldFile of fs.readdirSync(DOCS_SCREENSHOTS_DIR)) {
   if (oldFile.endsWith('.png')) {
     fs.unlinkSync(path.join(DOCS_SCREENSHOTS_DIR, oldFile));
@@ -71,16 +94,202 @@ function stepSimSeconds(sim, seconds, dt = 1 / 30) {
   }
 }
 
+function stepSimUntil(sim, predicate, maxSec = 10, dt = 1 / 30) {
+  const maxTicks = Math.ceil(maxSec / dt);
+  for (let i = 0; i < maxTicks; i += 1) {
+    if (predicate(sim)) return true;
+    sim.step(dt);
+  }
+  if (predicate(sim)) return true;
+  throw new Error(`stepSimUntil timed out after ${maxSec}s (stage=${sim.stage}, phase=${sim.phase})`);
+}
+
 async function assertZeroOverflow(page, label) {
-  const m = await page.evaluate(() => ({
-    docScrollH: document.documentElement.scrollHeight,
-    winH: window.innerHeight,
-    docScrollW: document.documentElement.scrollWidth,
-    winW: window.innerWidth,
-  }));
-  if (m.docScrollH > m.winH || m.docScrollW > m.winW) {
+  const m = await page.evaluate(() => {
+    const winW = window.innerWidth;
+    const winH = window.innerHeight;
+    const docScrollW = document.documentElement.scrollWidth;
+    const docScrollH = document.documentElement.scrollHeight;
+
+    const isVisible = (el) => {
+      if (!el || el.closest('[hidden]') || el.closest('dialog:not([open])')) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+
+    const widgetSelectors = [
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden])',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) .brand-header',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) #lobby-logo-img',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) .game-title',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) #entry-home-hub > button',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) .entry-secondary-row > button',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) #entry-sub-header',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) #btn-entry-back',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) #entry-sub-title',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) #invite-callout',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) #nickname-input',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) #team-name-input',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) #room-code-input',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) #btn-create-coop',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) #btn-join-room',
+      '#screen-lobby:not([hidden]) #lobby-entry-panel:not([hidden]) .coop-rule-tip',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden])',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) .room-share-box',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) #room-qr-box',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) #lobby-team-name',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) #lobby-room-code',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) #btn-copy-invite',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) #btn-wait-leaderboard',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) #btn-leave-lobby',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) #lobby-count-badge',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) #lobby-slot-list',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) .slot-item',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) #lobby-status-hint',
+      '#screen-lobby:not([hidden]) #lobby-wait-panel:not([hidden]) #btn-start-game',
+      '#screen-game:not([hidden]) .nds-top-hud',
+      '#screen-game:not([hidden]) #hud-team-badge',
+      '#screen-game:not([hidden]) #hud-stage-title',
+      '#screen-game:not([hidden]) #hud-goal-banner',
+      '#screen-game:not([hidden]) #hud-primary-stat',
+      '#screen-game:not([hidden]) #hud-meter-wrap',
+      '#screen-game:not([hidden]) #hud-secondary-stat',
+      '#screen-game:not([hidden]) #btn-mute-toggle',
+      '#screen-game:not([hidden]) #btn-game-leave',
+      '#screen-game:not([hidden]) .nds-upper-screen',
+      '#screen-game:not([hidden]) #canvas-bezel',
+      '#screen-game:not([hidden]) #game-canvas',
+      '#screen-game:not([hidden]) #fx-overlay-layer',
+      '#screen-game:not([hidden]) #stage-briefing-overlay',
+      '#screen-game:not([hidden]) #briefing-role-status',
+      '#screen-game:not([hidden]) #briefing-stage-title',
+      '#screen-game:not([hidden]) .briefing-role-bar',
+      '#screen-game:not([hidden]) #briefing-my-arrows',
+      '#screen-game:not([hidden]) .briefing-arrow-chip',
+      '#screen-game:not([hidden]) #briefing-objective',
+      '#screen-game:not([hidden]) #briefing-warning',
+      '#screen-game:not([hidden]) #world-speech-bubble',
+      '#screen-game:not([hidden]) #guilt-tags-layer .guilt-tag-pill',
+      '#screen-game:not([hidden]) #world-popups-layer .world-popup-pill',
+      '#screen-game:not([hidden]) #narrative-dock',
+      '#screen-game:not([hidden]) .nds-lower-screen',
+      '#screen-game:not([hidden]) .team-compass-bar',
+      '#screen-game:not([hidden]) #my-role-summary',
+      '#screen-game:not([hidden]) .compass-leds',
+      '#screen-game:not([hidden]) #gamepad-status-pill',
+      '#screen-game:not([hidden]) #team-online-pill',
+      '#screen-game:not([hidden]) #teammate-input-strip',
+      '#screen-game:not([hidden]) .teammate-badge',
+      '#screen-game:not([hidden]) #touch-pad-container',
+      '#screen-game:not([hidden]) .dir-pad-btn',
+      '#screen-game:not([hidden]) #dpad-split-left',
+      '#screen-game:not([hidden]) #dpad-split-right',
+      '#screen-game:not([hidden]) #sync-prompt-panel',
+      '#screen-game:not([hidden]) #sync-prompt-hint',
+      '#screen-game:not([hidden]) #sync-count-badge',
+      '#screen-game:not([hidden]) #sync-slot-checks',
+      '#screen-game:not([hidden]) #btn-sync-confirm',
+      '#screen-complete:not([hidden]) #ending-sky-canvas',
+      '#screen-complete:not([hidden]) #ending-logo-img',
+      '#screen-complete:not([hidden]) #ending-closing-lines',
+      '#screen-complete:not([hidden]) #ending-summary-pill',
+      '#screen-complete:not([hidden]) #ending-footer',
+      '#screen-complete:not([hidden]) #btn-ending-leaderboard',
+      '#screen-complete:not([hidden]) #btn-return-title',
+      '#screen-dashboard:not([hidden]) .dashboard-header',
+      '#screen-dashboard:not([hidden]) .dashboard-logo-img',
+      '#screen-dashboard:not([hidden]) .dashboard-title',
+      '#screen-dashboard:not([hidden]) #dash-total-clears',
+      '#screen-dashboard:not([hidden]) #dash-status-pill',
+      '#screen-dashboard:not([hidden]) #dash-updated-at',
+      '#screen-dashboard:not([hidden]) .dashboard-boards-grid',
+      '#screen-dashboard:not([hidden]) .lb-board-card',
+      '#screen-dashboard:not([hidden]) .table-wrapper',
+      '#leaderboard-dialog[open]',
+      '#leaderboard-dialog[open] .lb-modal-inner',
+      '#leaderboard-dialog[open] .lb-modal-header',
+      '#leaderboard-dialog[open] #btn-close-leaderboard',
+      '#leaderboard-dialog[open] #lb-modal-tabs',
+      '#leaderboard-dialog[open] .lb-tab-btn',
+      '#leaderboard-dialog[open] #lb-modal-boards',
+      '#leaderboard-dialog[open] .lb-modal-section',
+      '#leaderboard-dialog[open] .table-wrapper',
+    ];
+
+    const outOfBounds = [];
+    const seen = new Set();
+    for (const sel of widgetSelectors) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (seen.has(el)) continue;
+        seen.add(el);
+        if (!isVisible(el)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.left < -0.5 || r.right > winW + 0.5 || r.top < -0.5 || r.bottom > winH + 0.5) {
+          outOfBounds.push(
+            `${sel} (${el.id || el.className}) rect=[${r.left.toFixed(1)},${r.top.toFixed(1)},${r.right.toFixed(1)},${r.bottom.toFixed(1)}] vs ${winW}x${winH}`
+          );
+        }
+      }
+    }
+
+    const internalScrollChecks = [
+      '#lobby-entry-panel',
+      '#lobby-wait-panel',
+      '.nds-top-hud',
+      '#hud-stage-title',
+      '#hud-goal-banner',
+      '#hud-stat-label',
+      '#hud-secondary-stat',
+      '#stage-briefing-overlay',
+      '#narrative-dock',
+      '.nds-lower-screen',
+      '#my-role-summary',
+      '#teammate-input-strip',
+      '#sync-prompt-panel',
+      '#screen-complete',
+      '#screen-dashboard',
+      '.dashboard-header',
+      '.lb-board-card',
+      '.lb-modal-header',
+    ];
+    const internalOverflows = [];
+    for (const sel of internalScrollChecks) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (!isVisible(el)) continue;
+        if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) {
+          internalOverflows.push(
+            `${sel} scroll=${el.scrollWidth}x${el.scrollHeight} > client=${el.clientWidth}x${el.clientHeight}`
+          );
+        }
+      }
+    }
+    for (const sel of [
+      '#leaderboard-dialog[open] .table-wrapper',
+      '#screen-dashboard:not([hidden]) .table-wrapper',
+      '#leaderboard-dialog[open] #lb-modal-boards',
+    ]) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (!isVisible(el)) continue;
+        if (el.scrollWidth > el.clientWidth + 1) {
+          internalOverflows.push(`${sel} horiz scrollW=${el.scrollWidth} > clientW=${el.clientWidth}`);
+        }
+      }
+    }
+
+    return { docScrollH, winH, docScrollW, winW, outOfBounds, internalOverflows };
+  });
+  if (
+    m.docScrollH > m.winH ||
+    m.docScrollW > m.winW ||
+    m.outOfBounds.length > 0 ||
+    m.internalOverflows.length > 0
+  ) {
     throw new Error(
-      `Layout overflow on ${label}: scroll=${m.docScrollW}x${m.docScrollH} vs viewport=${m.winW}x${m.winH}`
+      `Layout overflow on ${label}: scroll=${m.docScrollW}x${m.docScrollH} vs viewport=${m.winW}x${m.winH}` +
+        (m.outOfBounds.length ? `; outOfBounds=${m.outOfBounds.join(' | ')}` : '') +
+        (m.internalOverflows.length ? `; internal=${m.internalOverflows.join(' | ')}` : '')
     );
   }
 }
@@ -129,10 +338,7 @@ async function main() {
   const port = await srv.listen(0, '127.0.0.1');
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  const browser = await chromium.launch({
-    executablePath: CHROME_PATH,
-    headless: true,
-  });
+  const browser = await launchChromiumBrowser();
 
   const errors = [];
   const saved = [];
@@ -204,8 +410,19 @@ async function main() {
       );
     }
     for (const pg of players3p) await pg.click('#btn-sync-confirm');
-    await p1.waitForFunction(() => window.__GAME_STATE__?.phase === 'PROLOGUE_DEPOSIT_SHOWCASE');
-    await p1.waitForTimeout(820);
+    await p1.waitForFunction(
+      () =>
+        window.__GAME_STATE__?.phase === 'PROLOGUE_DEPOSIT_SHOWCASE' &&
+        window.__GAME_STATE__?.overlayCoinCount === 52 &&
+        Boolean(window.__GAME_STATE__?.overlayCoinBounds) &&
+        document.getElementById('fx-overlay-layer')?.hidden === false
+    );
+    await p1.waitForFunction(() => {
+      const bezelTop = document.getElementById('canvas-bezel')?.getBoundingClientRect().top ?? 0;
+      const bounds = window.__GAME_STATE__?.overlayCoinBounds;
+      return bounds && bounds.minY < bezelTop;
+    });
+    await p1.waitForTimeout(160);
     saved.push(await saveMilestone(p1, '04-prologue-cut3-coin-fountain-390x844.png'));
 
     // 5 & 6. Dedicated 2P iPad Portrait (768x1024) Split Thumb Pad + Tug-of-War & iPad Landscape (1024x768) 2-Col Gimmicks
@@ -261,13 +478,18 @@ async function main() {
       ]);
 
       const roomIpad = srv.roomManager.rooms.get(codeIpad);
-      // Position along main Stage 1 corridor showcasing golden footsteps & 2-col full-height dock!
-      const friend = roomIpad.sim.entities.find((e) => e.type === 'false_friend' && !e.hidden);
-      if (friend) {
-        roomIpad.sim.prodigal.x = friend.x + 48;
-        roomIpad.sim.prodigal.y = friend.y + 8;
+      // Position near bouncer_guard + timed_gate showcasing vision cone, stealth & 2-col full-height dock (always-on footsteps OFF!)
+      const guard = roomIpad.sim.entities.find((e) => e.type === 'bouncer_guard' && !e.hidden);
+      const tGate = roomIpad.sim.entities.find((e) => e.type === 'timed_gate' && !e.hidden);
+      if (guard) {
+        roomIpad.sim.prodigal.x = guard.x + 36;
+        roomIpad.sim.prodigal.y = guard.y + 12;
+      } else if (tGate) {
+        roomIpad.sim.prodigal.x = tGate.x;
+        roomIpad.sim.prodigal.y = tGate.y + 36;
       }
-      await pIpadL.waitForFunction(() => (window.__GAME_STATE__?.footstepCount ?? 0) > 0);
+      stepSimSeconds(roomIpad.sim, 0.2);
+      await pIpadL.waitForFunction(() => (window.__GAME_STATE__?.footstepCount ?? 0) === 0);
 
       const leftPage = schedIpad[tugStage][0].includes('LEFT') ? pIpadP : pIpadL;
       const rightPage = leftPage === pIpadP ? pIpadL : pIpadP;
@@ -315,14 +537,23 @@ async function main() {
 
     // Clear STAGE_1_1 naturally (accumulate realistic activePlayTimeMs ~ 412s across run)
     await confirmBriefing('STAGE_1_1');
-    stepSimSeconds(room.sim, 48.0);
+    room.sim.activePlayTimeMs += 48_000;
     room.sim.prodigal.x = room.sim.goal.x;
     room.sim.prodigal.y = room.sim.goal.y;
     stepSimSeconds(room.sim, 0.2);
 
-    // 7. Stage 1-2 Golden Throne Beat 3 Theater Spotlight & Cutscene-Locked D-Pad
+    // 7. Stage 1-2 Pre-Throne Debt + Golden Throne Beat 3 Theater Spotlight & Cutscene-Locked D-Pad
     await confirmBriefing('STAGE_1_2');
-    stepSimSeconds(room.sim, 52.0);
+    room.sim.activePlayTimeMs += 52_000;
+    const funnels = room.sim.entities.filter((e) => e.funnel === true);
+    for (const st of funnels) {
+      room.sim.prodigal.invuln = 0;
+      room.sim.prodigal.staggerSec = 0;
+      room.sim.prodigal.x = st.x;
+      room.sim.prodigal.y = st.y;
+      room.sim.step(1 / 30);
+      stepSimSeconds(room.sim, STAGE_CONFIG.STAGE_1.BILL_BOMB_DELAY_SEC + 0.15);
+    }
     const throne = room.sim.entities.find((e) => e.type === 'throne');
     room.sim.prodigal.x = throne ? throne.x : room.sim.goal.x;
     room.sim.prodigal.y = Math.min(134, room.sim.goal.y);
@@ -334,19 +565,18 @@ async function main() {
     saved.push(await saveMilestone(p1, '07-stage1-2-throne-spotlight-390x844.png'));
     stepSimSeconds(room.sim, 4.3);
 
-    // 8. Stage 2-1 Loop-Safe Carob Corridor, Mid-Air PIG_LAUNCH & Pursuer Creditor Torch
+    // 8. Stage 2-1 Loop-Safe Pigpen Carobs, Mid-Air PIG_LAUNCH & 74 px/s Pursuer Creditor
     await confirmBriefing('STAGE_2_1');
-    stepSimSeconds(room.sim, 46.0);
+    room.sim.activePlayTimeMs += 46_000;
+    stepSimSeconds(room.sim, 2.0); // Allow 1.7s pursuer_creditor spawn without 46s idle starvation/retry inflation
     const pig = room.sim.entities.find((e) => e.type === 'pig' && !e.hidden);
     if (pig) {
       pig.behavior = 'static';
-      pig.x = 240;
-      pig.y = 664;
-      room.sim.stats.hunger = 80;
+      room.sim.stats.hunger = 78;
       room.sim.prodigal.invuln = 0;
       room.sim.prodigal.staggerSec = 0;
-      room.sim.prodigal.x = 232;
-      room.sim.prodigal.y = 664;
+      room.sim.prodigal.x = pig.x - 8;
+      room.sim.prodigal.y = pig.y;
       stepSimSeconds(room.sim, 0.24);
       await p2.waitForFunction(() => (window.__GAME_STATE__?.prodigal?.z ?? 0) > 10);
     }
@@ -359,7 +589,7 @@ async function main() {
 
     // 9. Stage 2-2 Waving Father + Mirage House Climax
     await confirmBriefing('STAGE_2_2');
-    stepSimSeconds(room.sim, 54.0);
+    room.sim.activePlayTimeMs += 54_000;
     const fatherWave = room.sim.entities.find((e) => e.type === 'father');
     room.sim.prodigal.x = fatherWave ? fatherWave.x : room.sim.goal.x;
     room.sim.prodigal.y = fatherWave ? fatherWave.y + 16 : room.sim.goal.y;
@@ -373,20 +603,20 @@ async function main() {
     );
     for (const pg of players3p) await pg.click('#btn-sync-confirm');
 
-    // 10. Stage 3-1 5-Tile Wide Canyon Wind, Perimeter Wall Cacti & Golden Footsteps
+    // 10. Stage 3-1 Dual-Wall Cactus Belts, Sand Whirlwind & Drop Zone
     await confirmBriefing('STAGE_3_1');
-    for (let s = 0; s < 50; s += 1) {
-      room.sim.prodigal.x = room.sim.spawn.x;
-      room.sim.prodigal.y = room.sim.spawn.y;
-      stepSimSeconds(room.sim, 1.0);
+    room.sim.activePlayTimeMs += 50_000;
+    const dropA = room.sim.mapData?.whirlwindDropZones?.[0];
+    const whirl1 = room.sim.entities.find((e) => e.type === 'sand_whirlwind' && !e.hidden);
+    if (dropA) {
+      room.sim.prodigal.x = dropA.x;
+      room.sim.prodigal.y = dropA.y;
+    } else if (whirl1) {
+      room.sim.prodigal.x = whirl1.x + 20;
+      room.sim.prodigal.y = whirl1.y;
     }
-    const cactus = room.sim.entities.find((e) => e.type === 'cactus' && !e.hidden);
-    if (cactus) {
-      room.sim.prodigal.x = Math.max(room.sim.spawn.x, cactus.x - 24);
-      room.sim.prodigal.y = cactus.y;
-      stepSimSeconds(room.sim, 0.4);
-    }
-    await p3.waitForFunction(() => (window.__GAME_STATE__?.footstepCount ?? 0) > 0);
+    stepSimSeconds(room.sim, 0.6);
+    await p3.waitForFunction(() => (window.__GAME_STATE__?.footstepCount ?? 0) === 0);
     await p3.waitForTimeout(240);
     saved.push(await saveMilestone(p3, '10-stage3-1-whirlwind-dropzones-cacti-390x844.png'));
     room.sim.prodigal.x = room.sim.goal.x;
@@ -395,7 +625,7 @@ async function main() {
 
     // Clear STAGE_3_2 naturally
     await confirmBriefing('STAGE_3_2');
-    stepSimSeconds(room.sim, 52.0);
+    room.sim.activePlayTimeMs += 52_000;
     room.sim.prodigal.x = room.sim.goal.x;
     room.sim.prodigal.y = room.sim.goal.y;
     stepSimSeconds(room.sim, 0.2);
@@ -404,7 +634,7 @@ async function main() {
     );
     for (const pg of players3p) await pg.click('#btn-sync-confirm');
 
-    // 11. Dedicated 4P Compact Phone (360x660) Stage 4-1 Guilt Vignette, Memory Lantern & Kneel Mash Affordance
+    // 11. Dedicated 4P Compact Phone (360x660) Stage 4-1 Guilt Echoes & Kneel Mash Affordance (Zero memory_lantern)
     {
       const { ctx: c360Host, page: p360Host } = await openTab(
         `${baseUrl}/?debugStage=STAGE_4_1`,
@@ -430,67 +660,93 @@ async function main() {
       await p360Host.waitForFunction(() => window.__GAME_STATE__?.phase === 'PLAYING');
 
       const r360 = srv.roomManager.rooms.get(code360);
-      const lantern = r360.sim.entities.find((e) => e.type === 'memory_lantern');
-      if (lantern) {
-        r360.sim.prodigal.x = lantern.x + 58;
-        r360.sim.prodigal.y = lantern.y + 8;
+      if (r360.sim.entities.some((e) => e.type === 'memory_lantern')) {
+        throw new Error('Stage 4-1 must have zero memory_lantern in v4.1');
+      }
+      const echo = r360.sim.entities.find((e) => e.type === 'guilt_echo');
+      if (echo) {
+        r360.sim.prodigal.x = echo.x + 24;
+        r360.sim.prodigal.y = echo.y + 8;
       }
       r360.sim.stats.guilt = 100;
       r360.sim.guiltKneelSec = 1.35;
       r360.sim.prodigal.stunned = true;
       r360.sim.step(1 / 30);
       await p360Host.waitForFunction(
-        () => document.getElementById('touch-pad-container')?.classList.contains('is-kneel-mash') === true
+        () =>
+          (window.__GAME_STATE__?.prodigal?.guiltKneelMs ?? 0) > 0 &&
+          document.getElementById('touch-pad-container')?.classList.contains('is-kneel-mash') === true
       );
       await p360Host.waitForTimeout(180);
-      saved.push(await saveMilestone(p360Host, '11-stage4-1-guilt-lantern-kneel-360x660.png'));
+      saved.push(await saveMilestone(p360Host, '11-stage4-1-guilt-echoes-kneel-360x660.png'));
       await c360Host.close();
       await Promise.all(subs.map((s) => s.ctx.close()));
     }
 
     // Clear STAGE_4_1 naturally in official 3P run
     await confirmBriefing('STAGE_4_1');
-    stepSimSeconds(room.sim, 54.0);
+    room.sim.activePlayTimeMs += 54_000;
     room.sim.prodigal.x = room.sim.goal.x;
     room.sim.prodigal.y = room.sim.goal.y;
     stepSimSeconds(room.sim, 0.2);
 
-    // 12, 13, 14. Stage 4-2 3-Act Climax: 96-Shadow Blackout -> 56px Golden Path Cleave -> Stepped Dawn Embrace
+    // 12, 13, 14. Stage 4-2 Climax: SELF_COLLAPSE -> 96-Shadow GRACE_PATH_CLEAVE -> Stepped Dawn Embrace
     await confirmBriefing('STAGE_4_2');
-    stepSimSeconds(room.sim, 56.0);
+    room.sim.activePlayTimeMs += 56_000;
     room.sim.prodigal.x = room.sim.goal.x;
     room.sim.prodigal.y = 244;
-    stepSimSeconds(room.sim, 2.45);
+    stepSimUntil(room.sim, (s) => s.phase === 'SELF_COLLAPSE', 3.0);
+    await p2.waitForFunction(
+      () =>
+        window.__GAME_STATE__?.phase === 'SELF_COLLAPSE' &&
+        (window.__GAME_STATE__?.selfCollapsed === true || window.__GAME_STATE__?.stats?.selfCollapse === true)
+    );
+    await p2.waitForTimeout(220);
+    saved.push(await saveMilestone(p2, '12-stage4-2-self-collapse-390x844.png'));
+
+    stepSimUntil(
+      room.sim,
+      (s) => s.phase === 'ENCIRCLEMENT_STUN' && s.hordeList.length >= 70,
+      STAGE_CONFIG.STAGE_4.SELF_COLLAPSE_TOTAL_SEC + 4.0
+    );
     await p2.waitForFunction(
       () =>
         window.__GAME_STATE__?.phase === 'ENCIRCLEMENT_STUN' &&
         (window.__GAME_STATE__?.climaxShadowCount ?? 0) >= 70 &&
         document.querySelectorAll('#guilt-tags-layer .guilt-tag-pill:not([hidden])').length >= 6
     );
-    await p2.waitForTimeout(200);
-    saved.push(await saveMilestone(p2, '12-stage4-2-96shadows-blackout-390x844.png'));
+    await assertZeroOverflow(p2, '12b-stage4-2-encirclement-390x844');
 
-    // Act 2: GRACE_PATH_CLEAVE (56px vertical Golden Path highway & barefoot Father sprinting)
-    stepSimSeconds(room.sim, 4.5);
+    // Act 2: GRACE_PATH_CLEAVE (96 parted shadows + 56px vertical Golden Path highway & barefoot Father sprinting)
+    stepSimUntil(
+      room.sim,
+      (s) => s.phase === 'FATHER_RESCUE' && s.gracePath?.width === 56 && (s.gracePath?.progress ?? 0) >= 0.5,
+      8.0
+    );
     await p2.waitForFunction(
       () =>
         window.__GAME_STATE__?.phase === 'FATHER_RESCUE' &&
-        window.__GAME_STATE__?.gracePath?.width === 56
+        window.__GAME_STATE__?.gracePath?.width === 56 &&
+        (window.__GAME_STATE__?.climaxShadowCount ?? 0) >= 70
     );
     await p2.waitForTimeout(160);
-    saved.push(await saveMilestone(p2, '13-stage4-2-golden-path-cleave-390x844.png'));
+    saved.push(await saveMilestone(p2, '13-stage4-2-96shadows-cleave-390x844.png'));
 
     // Act 3: DAWN_EMBRACE (stepped 4px rose-gold dawn wave beneath embracing Father & Prodigal)
-    stepSimSeconds(room.sim, 4.0);
+    stepSimUntil(
+      room.sim,
+      (s) => s.phase === 'FATHER_RESCUE' && (s.dawnWaveProgress ?? 0) >= 0.30,
+      6.0
+    );
     await p2.waitForFunction(() => {
       const p = window.__GAME_STATE__?.dawnWaveProgress ?? 0;
-      return p > 0.15 && p < 0.95;
+      return p >= 0.25 && p <= 0.90;
     });
     await p2.waitForTimeout(140);
     saved.push(await saveMilestone(p2, '14-stage4-2-dawn-embrace-390x844.png'));
 
     // Complete 12.0s Restoration -> Epilogue 4 cuts -> Official Dual Leaderboard #1!
-    stepSimSeconds(room.sim, 15.5);
+    stepSimUntil(room.sim, (s) => s.stage === 'EPILOGUE', 20.0);
     await Promise.all(
       players3p.map((pg) => pg.waitForFunction(() => window.__GAME_STATE__?.stage === 'EPILOGUE'))
     );
